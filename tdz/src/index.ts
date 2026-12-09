@@ -162,10 +162,15 @@ async function cycle(env: Env, forceAog = false) {
         const d = await client.getPirep(p.id);
         fuel = checkUnlimitedFuel({ flight_length: p.flight_length, fuel_used: d.fuel_used, pirep_data: d.pirep_data, log: d.log });
       }
+      if (!fuel.unlimited && fuel.suspicious) {
+        // Odd fuel numbers without the ACARS unlimited-fuel record: log for staff, never reject.
+        const prev = JSON.parse((await env.TDZ_KV.get("fuel:log")) ?? "[]") as unknown[];
+        await env.TDZ_KV.put("fuel:log", JSON.stringify([{ pirepId: p.id, callsign: p.callsign, suspicion: fuel.suspicion, rejected: false, at: new Date().toISOString() }, ...prev].slice(0, 200)));
+      }
       if (fuel.unlimited) {
         const live = fuelMode === "reject" && !isDryRun(env);
         if (live) {
-          await client.addComment(p.id, `**Unlimited fuel detected:** ${fuel.reason}. PIREP rejected automatically (IJV policy: flights with unlimited fuel are not accepted).`);
+          await client.addComment(p.id, `**Unlimited fuel:** the simulator's unlimited-fuel setting was ON (${fuel.reason}). PIREP rejected automatically (IJV policy: flights with unlimited fuel are not accepted).`);
           if (!r.rejected) await client.reject(p.id);
         }
         const prev = JSON.parse((await env.TDZ_KV.get("fuel:log")) ?? "[]") as unknown[];

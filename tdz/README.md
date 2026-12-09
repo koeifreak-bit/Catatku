@@ -173,10 +173,9 @@ Set the channel's webhook URL as the Worker secret `DISCORD_VVIP_WEBHOOK_URL`. T
 
 ## Unlimited fuel → automatic reject
 
-Every new PIREP is checked (`src/fuel-check.ts`). It is rejected, with a comment giving the numbers, when:
-- fuel on board barely changes over a real flight (used < 0.5 % of takeoff fuel, ≥ 20 min airborne), or
-- there is more fuel at landing than at takeoff (beyond 20 kg / 0.5 %), or
-- the ACARS log mentions "unlimited fuel".
+Every new PIREP is checked (`src/fuel-check.ts`). It is **rejected**, with a comment, only when ACARS recorded the
+simulator's unlimited-fuel setting as ON: a flight-log line such as "Unlimited fuel enabled" / "Unlimited Fuel: ON"
+(a line that says it was turned off doesn't count), or an unlimited-fuel entry in the flight data.
 
-Missing or zero fuel data never triggers it. Worker variable `FUEL_CHECK`: `reject` (default), `log` (record only,
-in KV `fuel:log`) or `off`.
+Fuel figures that merely look odd (no burn over ≥ 20 min, or more fuel at landing than at takeoff) are **not** rejected;
+they are recorded for staff in KV `fuel:log`. Worker variable `FUEL_CHECK`: `reject` (default), `log` or `off`.
