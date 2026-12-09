@@ -69,6 +69,7 @@ export interface VamsysPort {
   reject(id: number): Promise<void>;
   getAircraft(fleetId: number, aircraftId: number): Promise<Aircraft>;
   getPositionReports(id: number): Promise<{ altitude: number; phase: number; created_at: string }[]>;
+  getFlightMap?(): Promise<import("./vvip").LiveFlight[]>;
   updateAircraft(fleetId: number, aircraftId: number, patch: AircraftPatch): Promise<void>;
 }
 
@@ -152,6 +153,11 @@ export class VamsysApi implements VamsysPort {
 
   async reject(id: number) {
     await this.request("POST", `/pireps/${id}/reject`);
+  }
+
+  async getFlightMap() {
+    const r = await this.request<{ data: import("./vvip").LiveFlight[] } | import("./vvip").LiveFlight[]>("GET", `/flight-map`);
+    return Array.isArray(r) ? r : r.data;
   }
 
   async getPositionReports(id: number) {

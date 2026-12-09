@@ -160,3 +160,13 @@ Served by the same Worker (`src/discord.ts`), nothing else to host.
 
 Settings (Worker variables/secrets): `DISCORD_PUBLIC_KEY` (from the Discord app's General Information page) and
 `DISCORD_WEBHOOK_URL` (secret; channel → Integrations → Webhooks → Copy URL).
+
+## VVIP movements (Discord)
+
+IJV flights with callsign **GIA1–GIA9** are announced in their own Discord channel (`src/vvip.ts`):
+- **VVIP movement**: once, when the flight appears on the vAMSYS live flight map (checked every 5 min).
+- **VVIP airborne**: once, when it reaches takeoff/climb/cruise.
+- **VVIP arrival**: when the PIREP is filed (landing rate, touchdown distance, flight time).
+
+Set the channel's webhook URL as the Worker secret `DISCORD_VVIP_WEBHOOK_URL`. The first run after that posts a
+"connected" message.

@@ -6,6 +6,7 @@ import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
+import { arrivalPost, checkLive, isVvipCallsign, postVvip, type VvipPost } from "./vvip";
 import { COMMANDS, commandReply, postWebhook, verifyDiscord, type FleetEvent } from "./discord";
 import { AdsbLol, aogState, loadTrackedAircraft, pollAog, type AogEvent, type TrackedAircraft } from "./aog";
 
@@ -26,6 +27,8 @@ export interface Env {
   DISCORD_APP_ID?: string;
   /** Discord channel webhook for grounded/released posts (secret). */
   DISCORD_WEBHOOK_URL?: string;
+  /** Discord channel webhook for VVIP movements (GIA1–GIA9), secret. */
+  DISCORD_VVIP_WEBHOOK_URL?: string;
 }
 
 const isDryRun = (env: Env) => env.DRY_RUN !== "false";
@@ -121,6 +124,8 @@ async function cycle(env: Env, forceAog = false) {
   // Cloudflare free plan: 50 outgoing requests per run. A PIREP costs up to ~8 (TDZ + CDA + maintenance), so take at
   // most 4 per run; the rest are picked up 5 minutes later.
   const incidentAog: AogEvent[] = [];
+  const vvipPosts: VvipPost[] = [];
+  const aircraftReg = new Map((await trackedAircraft(env, client, false).catch(() => [])).map((a) => [a.id, a.registration]));
   const results = await runCycle(client, env.TDZ_KV, DEFAULT_CONFIG, { dryRun: isDryRun(env) }, 4, 1000, async (p, r) => {
     // PIREP detail (pilot + scores) is normally already loaded by the TDZ step; fetch it only if not.
     let pilot = r.pilot;
@@ -131,6 +136,21 @@ async function cycle(env: Env, forceAog = false) {
       pilot ??= d.pilot ? { id: d.pilot.id, username: d.pilot.username, name: d.pilot.name, discord_id: d.pilot.discord_id } : null;
       scores ??= d.pirep_data?.["scores"] as { name: string; points: number }[] | undefined;
     };
+    if (isVvipCallsign(p.callsign) && !SKIP_AUTO_AOG.has(p.status)) {
+      await needDetail();
+      vvipPosts.push(
+        arrivalPost({
+          callsign: p.callsign!.trim().toUpperCase(),
+          pirepId: p.id,
+          registration: aircraftReg.get(p.aircraft_id ?? -1) ?? null,
+          pilot: pilot ? [pilot.username, pilot.name].filter(Boolean).join(" ") : null,
+          landingRate: p.landing_rate ?? null,
+          tdzM: r.score?.distM ?? null,
+          runway: r.runway ?? null,
+          flightLength: p.flight_length ?? null,
+        }),
+      );
+    }
     const e = await onPirep(client, env.TDZ_KV, MX_CONFIG, p, mxOpts);
     if (e) {
       if (e.kind !== "release") {
@@ -179,6 +199,21 @@ async function cycle(env: Env, forceAog = false) {
     }
   }
   await notifyDiscord(env, mxEvents, [...incidentAog, ...aogEvents]);
+  // VVIP movements (GIA1–GIA9) from the live flight map, plus arrivals collected above.
+  if (env.DISCORD_VVIP_WEBHOOK_URL) {
+    try {
+      if (!(await env.TDZ_KV.get("vvip:connected"))) {
+        await postVvip(env.DISCORD_VVIP_WEBHOOK_URL, [
+          { stage: "active", callsign: "-", embed: { title: "✅ IJV VVIP Movements connected", description: "IJV flights with callsign GIA1–GIA9 will be announced here: when they become active, when airborne, and on arrival.", color: 0xc9a227 } },
+        ]);
+        await env.TDZ_KV.put("vvip:connected", new Date().toISOString());
+      }
+      vvipPosts.unshift(...(await checkLive(env.TDZ_KV, await client.getFlightMap())));
+      await postVvip(env.DISCORD_VVIP_WEBHOOK_URL, vvipPosts);
+    } catch (e) {
+      console.log(JSON.stringify({ vvipError: String(e) }));
+    }
+  }
   return { results, mxEvents, aogEvents };
 }
 const api = (env: Env) => new VamsysApi(env.VAMSYS_CLIENT_ID, env.VAMSYS_CLIENT_SECRET);
