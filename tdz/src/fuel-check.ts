@@ -69,7 +69,7 @@ const UNL = /unlimited\s*[-_]?\s*fuel/i;
 
 /** Text of the ACARS evidence that unlimited fuel was ON, or null. */
 export function acarsUnlimitedFuel(p: FuelCheckInput): string | null {
-  // Flight log lines, e.g. "Unlimited fuel enabled" / "Unlimited Fuel: ON". A line that only says it was turned
+  // Flight log lines, e.g. "Unlimited fuel is ON" (IJV's ACARS wording) / "Unlimited fuel enabled". A line that only says it was turned
   // off doesn't count; a line that just mentions unlimited fuel without on/off is treated as ON.
   if (Array.isArray(p.log)) {
     for (const l of p.log as { message?: unknown }[]) {

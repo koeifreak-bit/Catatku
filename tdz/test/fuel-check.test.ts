@@ -4,7 +4,8 @@ import { acarsUnlimitedFuel, checkUnlimitedFuel } from "../src/fuel-check";
 const pd = (to: number | string, ld: number | string, unit = "kg") => ({ takeoffs: [{ fuel: String(to), fuel_unit: unit }], landings: [{ fuel: String(ld), fuel_unit: unit + "s" }] });
 
 it("ACARS logging unlimited fuel ON → reject", () => {
-  for (const message of ["Unlimited fuel enabled", "Unlimited Fuel: ON", "UNLIMITED FUEL ACTIVATED", "Unlimited fuel detected", "Unlimited_Fuel = true"]) {
+  // "Unlimited fuel is ON" = the exact line IJV's ACARS writes (seen on PIREP 4199818, 9 Dec 2026)
+  for (const message of ["Unlimited fuel is ON", "Unlimited fuel enabled", "Unlimited Fuel: ON", "UNLIMITED FUEL ACTIVATED", "Unlimited fuel detected", "Unlimited_Fuel = true"]) {
     const v = checkUnlimitedFuel({ log: [{ message: "Engine 1 on" }, { message }] });
     expect(v.unlimited, message).toBe(true);
     expect(v.reason).toBe(`ACARS log: "${message}"`);
@@ -12,7 +13,7 @@ it("ACARS logging unlimited fuel ON → reject", () => {
 });
 
 it("ACARS logging it OFF, or nothing about it → no reject", () => {
-  for (const message of ["Unlimited fuel disabled", "Unlimited Fuel: OFF", "Unlimited fuel deactivated"]) {
+  for (const message of ["Unlimited fuel is OFF", "Unlimited fuel disabled", "Unlimited Fuel: OFF", "Unlimited fuel deactivated"]) {
     expect(checkUnlimitedFuel({ log: [{ message }] }).unlimited, message).toBe(false);
   }
   expect(checkUnlimitedFuel({ log: [{ message: "Fuel 7812 kg" }, { message: "Parking brake on" }] }).unlimited).toBe(false);
