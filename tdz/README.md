@@ -78,7 +78,7 @@ maintenance, then shows it again when the check is over (`src/maintenance.ts`, n
 
 - Counters start from 0 at deployment and are kept per aircraft. A C-check also resets the A-check counter.
 - **Historic fleets are excluded**: MD-11, 747-200/-400, CRJ1000, all 737 Classics, the "Historical" A320-232 and 777-300ER,
-  A300, F28, RJ85, ATR 42-500 and ATR 72-500.
+  A300, F28, RJ85, ATR 42-500, ATR 72-500 and the 737-800 Heritage Flight.
 - Hiding is immediate (existing bookings may still be flown, but no new ones can be made).
 - The aircraft's staff remarks get one `[MX-AUTO] …` line, which is removed again on release. Other remarks are untouched.
   An aircraft staff had already hidden stays hidden afterwards.

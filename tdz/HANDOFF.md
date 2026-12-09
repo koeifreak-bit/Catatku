@@ -63,7 +63,7 @@ removes only its own `[MX-AUTO]` / `[AOG-AUTO]` line in the aircraft's internal 
 Staff-hidden aircraft stay hidden.
 
 **Historic fleets excluded** from maintenance and AOG: MD-11, 747-200/-400, CRJ1000, all 737 Classics, the "Historical"
-A320-232 and 777-300ER, A300, F28, RJ85, ATR 42-500, ATR 72-500 (`excludedFleetIds` in `maintenance-config.ts`).
+A320-232 and 777-300ER, A300, F28, RJ85, ATR 42-500, ATR 72-500, 737-800 Heritage Flight (`excludedFleetIds` in `maintenance-config.ts`).
 
 ### 5. Web pages (public, no login)
 - `/aog` and `/maintenance`: every aircraft with status, reason, release time, next A-check and the real aircraft's
