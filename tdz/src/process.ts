@@ -1,6 +1,7 @@
 import type { TdzConfig } from "./config";
 import { scoreTouchdown, type Score } from "./score";
 import { analyzeCda, CDA_CONFIG, describeCda, type CdaResult } from "./cda";
+import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
 import type { PirepPilot, PirepSummary, PointEntry, VamsysPort } from "./vamsys";
 
 /** Subset of Workers KV we use (easy to fake in tests). */
@@ -30,6 +31,8 @@ export interface Result {
   scores?: { name: string; points: number }[];
   /** Who flew it (for the Discord posts). */
   pilot?: PirepPilot | null;
+  /** Unlimited-fuel check on the PIREP's fuel data. */
+  fuel?: FuelVerdict;
   bonusEntries?: PointEntry[];
   rejected?: boolean;
   comment?: string;
@@ -143,8 +146,9 @@ export async function processPirep(
       if (willReject) await api.reject(pirep.id);
     }
 
+    const fuel = checkUnlimitedFuel({ flight_length: detail.flight_length ?? pirep.flight_length, fuel_used: detail.fuel_used, pirep_data: detail.pirep_data, log: detail.log });
     const pilot = detail.pilot ? { id: detail.pilot.id, username: detail.pilot.username, name: detail.pilot.name, discord_id: detail.pilot.discord_id } : null;
-    return finish({ ...base, outcome: "scored", runway, score, cda, scores, pilot, bonusEntries: entries, rejected: willReject, comment });
+    return finish({ ...base, outcome: "scored", runway, score, cda, scores, pilot, fuel, bonusEntries: entries, rejected: willReject, comment });
   } catch (err) {
     return finish({ ...base, outcome: "error", reason: err instanceof Error ? err.message : String(err) });
   }

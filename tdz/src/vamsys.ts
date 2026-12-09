@@ -58,6 +58,8 @@ export interface PointEntry {
 export interface PirepDetail extends PirepSummary {
   pirep_data: Record<string, unknown> | null;
   pilot?: PirepPilot | null;
+  log?: unknown;
+  fuel_used?: number | null;
 }
 
 export interface VamsysPort {

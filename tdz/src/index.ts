@@ -6,6 +6,7 @@ import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
+import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
 import { arrivalPost, checkLive, isVvipCallsign, postVvip, type VvipPost } from "./vvip";
 import { COMMANDS, commandReply, postWebhook, verifyDiscord, type FleetEvent } from "./discord";
 import { AdsbLol, aogState, loadTrackedAircraft, pollAog, type AogEvent, type TrackedAircraft } from "./aog";
@@ -29,6 +30,8 @@ export interface Env {
   DISCORD_WEBHOOK_URL?: string;
   /** Discord channel webhook for VVIP movements (GIA1–GIA9), secret. */
   DISCORD_VVIP_WEBHOOK_URL?: string;
+  /** Unlimited-fuel check: "reject" (default) | "log" (record only) | "off". */
+  FUEL_CHECK?: string;
 }
 
 const isDryRun = (env: Env) => env.DRY_RUN !== "false";
@@ -150,6 +153,25 @@ async function cycle(env: Env, forceAog = false) {
           flightLength: p.flight_length ?? null,
         }),
       );
+    }
+    // Unlimited fuel → automatic reject (TRISTAN, 9 Dec 2026).
+    const fuelMode = env.FUEL_CHECK ?? "reject";
+    if (fuelMode !== "off" && !SKIP_AUTO_AOG.has(p.status) && p.type !== "claim") {
+      let fuel: FuelVerdict | undefined = r.fuel;
+      if (!fuel) {
+        const d = await client.getPirep(p.id);
+        fuel = checkUnlimitedFuel({ flight_length: p.flight_length, fuel_used: d.fuel_used, pirep_data: d.pirep_data, log: d.log });
+      }
+      if (fuel.unlimited) {
+        const live = fuelMode === "reject" && !isDryRun(env);
+        if (live) {
+          await client.addComment(p.id, `**Unlimited fuel detected:** ${fuel.reason}. PIREP rejected automatically (IJV policy: flights with unlimited fuel are not accepted).`);
+          if (!r.rejected) await client.reject(p.id);
+        }
+        const prev = JSON.parse((await env.TDZ_KV.get("fuel:log")) ?? "[]") as unknown[];
+        await env.TDZ_KV.put("fuel:log", JSON.stringify([{ pirepId: p.id, callsign: p.callsign, reason: fuel.reason, rejected: live, at: new Date().toISOString() }, ...prev].slice(0, 200)));
+        console.log(JSON.stringify({ unlimitedFuel: p.id, reason: fuel.reason, rejected: live }));
+      }
     }
     const e = await onPirep(client, env.TDZ_KV, MX_CONFIG, p, mxOpts);
     if (e) {

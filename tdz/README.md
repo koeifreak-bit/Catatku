@@ -170,3 +170,13 @@ IJV flights with callsign **GIA1–GIA9** are announced in their own Discord cha
 
 Set the channel's webhook URL as the Worker secret `DISCORD_VVIP_WEBHOOK_URL`. The first run after that posts a
 "connected" message.
+
+## Unlimited fuel → automatic reject
+
+Every new PIREP is checked (`src/fuel-check.ts`). It is rejected, with a comment giving the numbers, when:
+- fuel on board barely changes over a real flight (used < 0.5 % of takeoff fuel, ≥ 20 min airborne), or
+- there is more fuel at landing than at takeoff (beyond 20 kg / 0.5 %), or
+- the ACARS log mentions "unlimited fuel".
+
+Missing or zero fuel data never triggers it. Worker variable `FUEL_CHECK`: `reject` (default), `log` (record only,
+in KV `fuel:log`) or `off`.
