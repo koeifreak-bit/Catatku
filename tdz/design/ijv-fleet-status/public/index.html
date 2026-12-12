@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IJV Fleet Dispatch · AOG &amp; Maintenance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Operations Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z" fill="currentColor"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title">
+              <span>IJV Fleet Dispatch</span>
+              <span class="brand-pill">OCC</span>
+            </div>
+            <div class="brand-sub">Indonesia Journey Virtual · AOG &amp; Maintenance</div>
+          </div>
+        </div>
+
+        <nav class="view-tabs" role="tablist" aria-label="Operations view">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-view="aog">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span>AOG &amp; Movement</span>
+            <span class="tab-count" id="tabCountAog">–</span>
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-view="maintenance">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            <span>Maintenance</span>
+            <span class="tab-count" id="tabCountMx">–</span>
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-view="overview">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Fleet Overview</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="utc-clock" title="Current UTC / Zulu time">
+            <span class="live-dot" id="feedDot"></span>
+            <span class="mono" id="utcClock">--:--:--Z</span>
+          </div>
+
+          <button class="mode-chip" id="modeBtn" title="Configure data source and write mode">
+            <span class="mode-dot" id="modeDot"></span>
+            <span id="modeLabel">Loading…</span>
+          </button>
+
+          <button class="icon-btn" id="refreshBtn" title="Refresh fleet telemetry (R)" aria-label="Refresh">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+
+          <button class="icon-btn" id="themeBtn" title="Toggle light / dark cockpit theme" aria-label="Toggle theme">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Operations Workspace -->
+    <main class="main-wrap">
+      <!-- Status Metadata Strip -->
+      <section class="meta-strip">
+        <div class="meta-left">
+          <h1 id="pageTitle">AOG &amp; Real-World Aircraft Movement</h1>
+          <p class="meta-sub" id="metaSub">Loading fleet telemetry from Cloudflare Worker…</p>
+        </div>
+        <div class="meta-right">
+          <button class="btn btn-secondary" id="exportBtn" title="Download current fleet JSON">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>JSON</span>
+          </button>
+          <button class="btn btn-primary" id="openBulkParkBtn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Bulk Park (AOG)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- KPI Summary Cards (Interactive Filters) -->
+      <section class="kpi-grid" aria-label="Fleet readiness metrics">
+        <button class="kpi-card kpi-total active" data-kpi="all" id="kpiAll">
+          <div class="kpi-top">
+            <span class="kpi-label">Active Fleet</span>
+            <span class="kpi-pct mono" id="kpiReadyPct">–%</span>
+          </div>
+          <div class="kpi-value mono" id="kpiTotalVal">–</div>
+          <div class="readiness-bar" id="readinessBar" aria-hidden="true"></div>
+          <div class="kpi-foot">Historic fleets excluded</div>
+        </button>
+
+        <button class="kpi-card kpi-ok" data-kpi="available" id="kpiAvail">
+          <div class="kpi-top">
+            <span class="kpi-label">Available</span>
+            <span class="kpi-indicator ok"></span>
+          </div>
+          <div class="kpi-value mono" id="kpiAvailVal">–</div>
+          <div class="kpi-foot">Bookable in Phoenix</div>
+        </button>
+
+        <button class="kpi-card kpi-mx" data-kpi="maintenance" id="kpiMx">
+          <div class="kpi-top">
+            <span class="kpi-label">Maintenance</span>
+            <span class="kpi-indicator mx"></span>
+          </div>
+          <div class="kpi-value mono" id="kpiMxVal">–</div>
+          <div class="kpi-foot">Checks &amp; hard landings</div>
+        </button>
+
+        <button class="kpi-card kpi-aog" data-kpi="incident" id="kpiAog">
+          <div class="kpi-top">
+            <span class="kpi-label">Incident / ADS-B AOG</span>
+            <span class="kpi-indicator aog"></span>
+          </div>
+          <div class="kpi-value mono" id="kpiAogVal">–</div>
+          <div class="kpi-foot">Auto-grounded airframes</div>
+        </button>
+
+        <button class="kpi-card kpi-parked" data-kpi="parked" id="kpiParked">
+          <div class="kpi-top">
+            <span class="kpi-label">Parked (Staff)</span>
+            <span class="kpi-indicator parked"></span>
+          </div>
+          <div class="kpi-value mono" id="kpiParkedVal">–</div>
+          <div class="kpi-foot">Stored / manually held</div>
+        </button>
+
+        <button class="kpi-card kpi-untracked" data-kpi="untracked" id="kpiUntracked">
+          <div class="kpi-top">
+            <span class="kpi-label">No ADS-B Hex</span>
+            <span class="kpi-indicator muted"></span>
+          </div>
+          <div class="kpi-value mono" id="kpiUntrackedVal">–</div>
+          <div class="kpi-foot">Maintenance only</div>
+        </button>
+      </section>
+
+      <!-- Active Operations Spotlight (Incidents & Active Maintenance) -->
+      <section class="spotlight-section" id="spotlightSection" hidden>
+        <div class="spotlight-header">
+          <div class="spotlight-title">
+            <span class="pulse-ring"></span>
+            <h2>Active Groundings &amp; Maintenance Attention</h2>
+            <span class="count-chip mono" id="spotlightCount">0</span>
+          </div>
+          <button class="text-btn" id="toggleSpotlightBtn">Hide</button>
+        </div>
+        <div class="spotlight-grid" id="spotlightGrid"></div>
+      </section>
+
+      <!-- TABLE VIEW (AOG & Maintenance) -->
+      <section id="tableWorkspace">
+        <!-- Toolbar -->
+        <div class="toolbar">
+          <div class="search-box">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="searchInput" placeholder="Search registration, fleet, status, callsign, PIREP…" autocomplete="off" />
+            <kbd class="kbd-hint" id="searchKbd">/</kbd>
+            <button class="clear-search" id="clearSearchBtn" hidden aria-label="Clear search">&times;</button>
+          </div>
+
+          <div class="toolbar-controls">
+            <div class="operator-pills" id="operatorPills" role="group" aria-label="Filter by airline">
+              <button class="pill-btn active" data-op="all">All</button>
+              <button class="pill-btn" data-op="garuda">Garuda</button>
+              <button class="pill-btn" data-op="citilink">Citilink</button>
+              <button class="pill-btn" data-op="pelita">Pelita</button>
+              <button class="pill-btn" data-op="sriwijaya">Sriwijaya</button>
+            </div>
+
+            <select class="select-input" id="fleetSelect" aria-label="Filter by fleet type">
+              <option value="all">All Fleets</option>
+            </select>
+
+            <select class="select-input" id="sortSelect" aria-label="Sort aircraft">
+              <option value="default">Sort: Smart Default</option>
+              <option value="idle">Sort: Longest Idle First</option>
+              <option value="check">Sort: Closest to A-Check</option>
+              <option value="reg">Sort: Registration A–Z</option>
+              <option value="status">Sort: Status Priority</option>
+            </select>
+
+            <button class="icon-btn" id="densityBtn" title="Toggle compact / comfortable rows" aria-label="Toggle row density">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Active Filter Summary Bar -->
+        <div class="filter-bar" id="filterBar">
+          <div class="filter-summary">
+            Showing <strong class="mono" id="showingCount">0</strong> of <strong class="mono" id="totalCountInline">0</strong> aircraft
+            <span class="active-chips" id="activeFilterChips"></span>
+          </div>
+          <button class="text-btn" id="resetFiltersBtn" hidden>Reset all filters</button>
+        </div>
+
+        <!-- Data Table Container -->
+        <div class="table-card">
+          <div class="table-scroll">
+            <table class="ops-table" id="fleetTable">
+              <thead id="tableHead"></thead>
+              <tbody id="tableBody">
+                <tr>
+                  <td colspan="6" class="loading-cell">
+                    <div class="spinner"></div>
+                    <span>Loading IJV fleet status…</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="empty-state" id="emptyState" hidden>
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <h3>No aircraft match your filters</h3>
+            <p>Try clearing your search query or switching back to all statuses.</p>
+            <button class="btn btn-secondary" id="emptyResetBtn">Reset filters</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- FLEET OVERVIEW WORKSPACE -->
+      <section id="overviewWorkspace" hidden>
+        <div class="overview-grid">
+          <div class="panel-card panel-span-2">
+            <div class="panel-head">
+              <div>
+                <h2>Fleet Availability Breakdown</h2>
+                <p>Click any fleet row to inspect those airframes in the live dispatch table.</p>
+              </div>
+              <span class="mono panel-meta" id="fleetCountMeta">– fleets</span>
+            </div>
+            <div class="fleet-matrix" id="fleetMatrix"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>Approaching A-Check</h2>
+                <p>Lowest remaining flight hours or cycles before 24 h A-check.</p>
+              </div>
+            </div>
+            <div class="due-list" id="dueSoonList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>Missing ADS-B Hex Codes</h2>
+                <p>Tracked for maintenance only; cannot auto-AOG via ADS-B.</p>
+              </div>
+              <span class="count-chip mono" id="noHexCount">0</span>
+            </div>
+            <div class="nohex-chips" id="noHexList"></div>
+          </div>
+
+          <div class="panel-card panel-span-2">
+            <div class="panel-head">
+              <div>
+                <h2>Automated Dispatch &amp; Maintenance Rules</h2>
+                <p>vAMSYS Operations API + adsb.lol feed · Cron every 5 min (ADS-B every 15 min)</p>
+              </div>
+            </div>
+            <div class="rules-grid">
+              <div class="rule-item">
+                <div class="rule-badge mx">A-Check</div>
+                <div class="rule-body">
+                  <strong>50 flight hours or 40 cycles</strong>
+                  <span>24 h maintenance hold · auto-releases on expiry</span>
+                </div>
+              </div>
+              <div class="rule-item">
+                <div class="rule-badge mx">C-Check</div>
+                <div class="rule-body">
+                  <strong>500 flight hours or 400 cycles</strong>
+                  <span>5-day heavy check · auto-releases on expiry</span>
+                </div>
+              </div>
+              <div class="rule-item">
+                <div class="rule-badge mx">Hard Landing</div>
+                <div class="rule-body">
+                  <strong>&le; &minus;600 fpm or &ge; 2.0 g</strong>
+                  <span>24 h inspection (Severe &le; &minus;800 fpm / &ge; 2.3 g &rarr; 72 h)</span>
+                </div>
+              </div>
+              <div class="rule-item">
+                <div class="rule-badge aog">Incident AOG</div>
+                <div class="rule-body">
+                  <strong>vAMSYS Scoring Deductions</strong>
+                  <span>Tail/Wing strike 72 h · Liftoff pitch 48 h · Overweight 24 h</span>
+                </div>
+              </div>
+              <div class="rule-item">
+                <div class="rule-badge aog">ADS-B AOG</div>
+                <div class="rule-body">
+                  <strong>3 days idle (real airframe)</strong>
+                  <span>Triggers after 3 consecutive healthy feed days · auto-clears airborne</span>
+                </div>
+              </div>
+              <div class="rule-item">
+                <div class="rule-badge ok">Discord · Mas Teknik GMF</div>
+                <div class="rule-body">
+                  <strong>/aog · /maintenance · /fleet · /aircraft</strong>
+                  <span>Live webhook alerts to fleet channel · PIREP groundings cite pilot</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div>
+          Real-world flight data &copy; <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> contributors (ODbL) · Synced with vAMSYS Phoenix every 5–15 min.
+        </div>
+        <div class="footer-links">
+          <span>Cloudflare Worker: <code>vamsys-tdz</code></span>
+          <span>&middot;</span>
+          <span>Remarks: <code>[MX-AUTO]</code> / <code>[AOG-AUTO]</code></span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Aircraft Inspector Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="detailDrawer" aria-hidden="true" aria-label="Aircraft telemetry details">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-reg-row">
+          <span class="drawer-reg mono" id="drawerReg">PK-XXX</span>
+          <span class="badge" id="drawerStatus">Available</span>
+        </div>
+        <div class="drawer-fleet" id="drawerFleet">–</div>
+      </div>
+      <button class="icon-btn" id="closeDrawerBtn" aria-label="Close inspector">&times;</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="drawer-footer" id="drawerFooter"></div>
+  </aside>
+
+  <!-- Action Modal (Single Park / Confirm Release / Mode Settings) -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" id="actionModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h3 id="modalTitle">Action</h3>
+        <button class="icon-btn" id="closeModalBtn" aria-label="Close dialog">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer" id="modalFooter"></div>
+    </div>
+  </div>
+
+  <!-- Bulk Park Modal -->
+  <div class="modal-backdrop" id="bulkBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="bulkTitle">Park Multiple Aircraft (AOG)</h3>
+          <p class="modal-sub">Declare multiple airframes AOG in batches of 12 and hide them in Phoenix.</p>
+        </div>
+        <button class="icon-btn" id="closeBulkBtn" aria-label="Close bulk park dialog">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="bulkRegsInput">Registrations (separated by space, comma, semicolon, or newline)</label>
+        <textarea id="bulkRegsInput" class="text-area mono" rows="3" placeholder="PK-GFH PK-GFG GTD, GTE&#10;PK-GTH"></textarea>
+
+        <div class="parsed-preview" id="bulkPreview">
+          <span class="muted-hint">Paste registrations above — short suffixes like <code>GFH</code> are auto-matched to <code>PK-GFH</code>.</span>
+        </div>
+
+        <label class="field-label" for="bulkNoteInput" style="margin-top:14px;">Reason / Staff Note (optional)</label>
+        <input id="bulkNoteInput" class="text-input" placeholder="e.g. planespotters: parked/stored" />
+        <div class="preset-chips" id="bulkPresets">
+          <button type="button" class="chip-btn" data-preset="planespotters: parked/stored">planespotters: parked/stored</button>
+          <button type="button" class="chip-btn" data-preset="heavy maintenance">heavy maintenance</button>
+          <button type="button" class="chip-btn" data-preset="fleet storage / lease return">fleet storage / lease return</button>
+          <button type="button" class="chip-btn" data-preset="technical AOG">technical AOG</button>
+        </div>
+
+        <div class="batch-progress" id="bulkProgress" hidden>
+          <div class="batch-progress-bar"><div class="batch-progress-fill" id="bulkProgressFill"></div></div>
+          <span class="mono" id="bulkProgressText">Processing…</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelBulkBtn">Cancel</button>
+        <button type="button" class="btn btn-danger" id="submitBulkBtn" disabled>Park Aircraft</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
