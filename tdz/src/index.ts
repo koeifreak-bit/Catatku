@@ -154,6 +154,13 @@ const pilotMap = (env: Env, client: VamsysApi, mayRefresh = true) =>
     mayRefresh,
   );
 
+/** "ijv 8", "IJV-0008", "0008", "8" → "IJV0008"; staff IDs like "IJV-ROBOT" stay as typed (upper case). */
+export function normPilotId(raw: string): string {
+  const x = raw.trim().toUpperCase().replace(/\s+/g, "");
+  const m = x.match(/^(?:IJV)?-?0*(\d{1,4})$/);
+  return m ? `IJV${m[1]!.padStart(4, "0")}` : x;
+}
+
 const normReg = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const findAircraft = (list: TrackedAircraft[], reg: string) =>
   list.find((a) => normReg(a.registration) === normReg(reg)) ?? (normReg(reg).length >= 3 ? list.find((a) => normReg(a.registration).endsWith(normReg(reg))) : undefined);
@@ -480,14 +487,18 @@ export default {
       const client = api(env);
       const ac = findAircraft(await trackedAircraft(env, client, false), decodeURIComponent(rep[1]!));
       const fault = faultByCode(String(f.get("fault") ?? ""));
-      const pilotId = String(f.get("pilot") ?? "").trim().toUpperCase();
+      const pilotId = normPilotId(String(f.get("pilot") ?? ""));
       const back = (msg: string, status = 303) => new Response(null, { status, headers: { location: `/afl/${encodeURIComponent(ac?.registration ?? rep[1]!)}?msg=${encodeURIComponent(msg)}#report` } });
       if (!ac) return new Response("Aircraft not found", { status: 404 });
       if (!fault) return back("Choose a fault from the list.");
       const details = String(f.get("details") ?? "").trim();
       if (fault.code === "00-00" && details.length < 5) return back("Describe the fault for 'Other'.");
-      const pilots = await pilotMap(env, client);
-      const name = pilots[`u:${pilotId}`];
+      let name = (await pilotMap(env, client))[`u:${pilotId}`];
+      // New pilot since today's cache: reload the list once.
+      if (!name && pilotId) {
+        await env.TDZ_KV.delete("map:pilots:v2");
+        name = (await pilotMap(env, client))[`u:${pilotId}`];
+      }
       if (!name) return back(`Pilot ID ${pilotId || "(empty)"} not found. Use your vAMSYS pilot ID, e.g. IJV0123.`);
       const d = await raiseDefect(env, client, ac, fault, { description: details, flight: String(f.get("flight") ?? "").trim().toUpperCase().slice(0, 12) || null, reportedBy: { name: `${pilotId} ${name}`, username: pilotId, via: "web" } });
       return back(`Tech log entry ${d.ref} recorded.`);

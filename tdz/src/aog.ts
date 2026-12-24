@@ -38,6 +38,8 @@ export interface AdsbTarget {
 export interface AdsbFeed {
   /** Aircraft currently visible for these hexes. Throws on feed errors. */
   lookup(hexes: string[]): Promise<AdsbTarget[]>;
+  /** Set by lookup() when the answer came from a lower-coverage backup feed: sightings count, no new AOG. */
+  degraded?: boolean;
 }
 
 export interface AogState {
@@ -98,18 +100,41 @@ function withTag(remarks: string | null, tag: string, line: string | null): stri
 export const isAirborne = (t: AdsbTarget, cfg: AogConfig) =>
   t.alt_baro !== "ground" && t.alt_baro != null && (t.gs ?? 0) >= cfg.minAirborneKts;
 
+const UA = { Accept: "application/json", "User-Agent": "ijv-vamsys-tdz/1.0 (virtual airline fleet status)" };
+
+/** readsb-style /v2/hex/<hex,hex,…> API (adsb.lol, adsb.fi). */
+async function readsbLookup(base: string, hexes: string[], fetchFn: typeof fetch) {
+  const out: AdsbTarget[] = [];
+  for (let i = 0; i < hexes.length; i += 40) {
+    let res = await fetchFn(`${base}${hexes.slice(i, i + 40).join(",")}`, { headers: UA });
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 1500)); // rate limited: one retry
+      res = await fetchFn(`${base}${hexes.slice(i, i + 40).join(",")}`, { headers: UA });
+    }
+    if (!res.ok) throw new Error(`${new URL(base).host} ${res.status}`);
+    out.push(...(((await res.json()) as { ac?: AdsbTarget[] }).ac ?? []));
+    if (base.includes("adsb.fi")) await new Promise((r) => setTimeout(r, 1100)); // adsb.fi: 1 request/s
+  }
+  return out;
+}
+
+/**
+ * adsb.lol, with adsb.fi as backup. Cloudflare Workers share outgoing IPs, so adsb.lol sometimes answers 429
+ * for hours (24 Dec 2026). adsb.fi sees fewer aircraft, so its answers are marked degraded.
+ */
 export class AdsbLol implements AdsbFeed {
+  degraded = false;
   constructor(private fetchFn: typeof fetch = (i, init) => fetch(i, init)) {}
   async lookup(hexes: string[]) {
-    const out: AdsbTarget[] = [];
-    for (let i = 0; i < hexes.length; i += 40) {
-      const res = await this.fetchFn(`https://api.adsb.lol/v2/hex/${hexes.slice(i, i + 40).join(",")}`, {
-        headers: { Accept: "application/json", "User-Agent": "ijv-vamsys-tdz/1.0 (virtual airline fleet status)" },
-      });
-      if (!res.ok) throw new Error(`adsb.lol ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      out.push(...(((await res.json()) as { ac?: AdsbTarget[] }).ac ?? []));
+    this.degraded = false;
+    try {
+      return await readsbLookup("https://api.adsb.lol/v2/hex/", hexes, this.fetchFn);
+    } catch (e) {
+      console.log(JSON.stringify({ adsbPrimaryError: String(e) }));
+      const r = await readsbLookup("https://opendata.adsb.fi/api/v2/hex/", hexes, this.fetchFn);
+      this.degraded = true;
+      return r;
     }
-    return out;
   }
 }
 
@@ -167,7 +192,8 @@ export async function pollAog(
     }
     return events;
   }
-  state.feedHealthySince ??= now.toISOString();
+  if (feed.degraded) state.feedHealthySince = null; // backup feed: sightings only, the AOG safety clock restarts
+  else state.feedHealthySince ??= now.toISOString();
   state.lastPoll = now.toISOString();
 
   const byHex = new Map(tracked.map((a) => [a.hex.toLowerCase(), a]));
@@ -177,7 +203,7 @@ export async function pollAog(
     if (a && isAirborne(t, cfg)) flyingNow.set(a.id, t);
   }
 
-  const feedOk = now.getTime() - new Date(state.feedHealthySince).getTime() >= cfg.feedHealthyForDays * DAY;
+  const feedOk = state.feedHealthySince !== null && now.getTime() - new Date(state.feedHealthySince).getTime() >= cfg.feedHealthyForDays * DAY;
 
   for (const a of tracked) {
     const k = String(a.id);

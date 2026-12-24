@@ -59,3 +59,10 @@ it("imports real data into a per-type model and picks faults from it", () => {
   expect(pickFault(m, "XXXX", seq(0.01, 0.1), 0.02)).not.toBeNull(); // falls back to all types
   expect(pickFault(null, "B738", seq(0.01, 0.1), 0.02)).toBeNull();
 });
+
+it("accepts pilot IDs however they are typed", async () => {
+  const { normPilotId } = await import("../src/index");
+  expect(["IJV0008", "ijv0008", "IJV 0008", "ijv 8", "IJV-0008", "IJV8", "8", "0008", " IJV0008 "].map(normPilotId)).toEqual(Array(9).fill("IJV0008"));
+  expect(normPilotId("ijv-robot")).toBe("IJV-ROBOT");
+  expect(normPilotId("IJV0383")).toBe("IJV0383");
+});

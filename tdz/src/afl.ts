@@ -273,7 +273,7 @@ ${openItems.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Ref
 
 <section class="panel" id="report"><div class="ph"><h2>Report a defect</h2><span class="meta">Also on Discord: <span class="mono">/defect</span></span></div>
 <form method="post" action="/afl/${encodeURIComponent(ac.registration)}/defect" class="tools" style="border-bottom:0;align-items:flex-end">
-<label>Pilot ID<br><input name="pilot" required placeholder="IJV0123" size="9" pattern="[A-Za-z]{2,4}[0-9]{2,6}"></label>
+<label>Pilot ID<br><input name="pilot" required placeholder="IJV0123" size="10" autocomplete="username"></label>
 <label>Flight<br><input name="flight" placeholder="GIA102" size="8"></label>
 <label>Fault<br><select name="fault" required><option value="">Select…</option>${(input.faults ?? []).map((f) => `<option value="${esc(f.code)}">ATA ${String(f.ata).padStart(2, "0")} · ${esc(f.title)} (${f.cat === "NOGO" ? "NO-GO" : `MEL ${f.cat}`})</option>`).join("")}</select></label>
 <label style="flex:1;min-width:220px">Details<br><input name="details" maxlength="300" placeholder="What you observed" style="width:100%"></label>
