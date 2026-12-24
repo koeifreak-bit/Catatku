@@ -16,6 +16,19 @@ export interface PirepSummary {
   /** Feet per minute, negative = descending. */
   landing_rate?: number | null;
   landing_g?: number | null;
+  pilot_id?: number | null;
+  flight_number?: string | null;
+  departure_airport_id?: number | null;
+  arrival_airport_id?: number | null;
+  off_blocks_time?: string | null;
+  departure_time?: string | null;
+  landing_time?: string | null;
+  on_blocks_time?: string | null;
+  block_length?: number | null;
+  fuel_used?: number | null;
+  flight_distance?: number | null;
+  network?: string | null;
+  created_at?: string | null;
 }
 
 export interface PirepPilot {
@@ -168,6 +181,35 @@ export class VamsysApi implements VamsysPort {
       `/pireps/${id}/position-reports`,
     );
     return Array.isArray(r) ? r : r.data;
+  }
+
+  /** Most recent PIREPs of one aircraft (newest first). */
+  async listPirepsByAircraft(aircraftId: number, size = 50) {
+    const q = new URLSearchParams({ "page[size]": String(size), sort: "-id", "filter[aircraft_id]": String(aircraftId) });
+    return (await this.request<{ data: PirepSummary[] }>("GET", `/pireps?${q}`)).data;
+  }
+
+  /** All pages of a paginated list (airports, pilots). */
+  private async listAll<T>(path: string, maxPages = 25): Promise<T[]> {
+    const out: T[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < maxPages; i++) {
+      const q = new URLSearchParams({ "page[size]": "100" });
+      if (cursor) q.set("page[cursor]", cursor);
+      const r: { data: T[]; meta?: { next_cursor?: string | null } } = await this.request("GET", `${path}?${q}`);
+      out.push(...r.data);
+      cursor = r.meta?.next_cursor ?? null;
+      if (!cursor) break;
+    }
+    return out;
+  }
+
+  async listAirports() {
+    return this.listAll<{ id: number; icao: string | null; iata?: string | null; name?: string | null }>("/airports");
+  }
+
+  async listPilots() {
+    return this.listAll<{ id: number; username: string; name?: string | null }>("/pilots");
   }
 
   async listFleets() {

@@ -23,7 +23,8 @@ it("lists every aircraft with its status, problems first", () => {
   expect(rows[0]!.realLastFlown).toBe("not seen yet (tracking since 2026-11-09 05:00Z)");
   const html = renderPage("t", rows, { live: true, lastPoll: "2026-11-12T11:45:00Z", aogDays: 3 }, "aog");
   expect(html).toContain("PK-GFF");
-  expect(html).toContain("<b>1</b>available");
+  expect(html).toContain('data-k="available">1<');
+  expect(html).toContain('href="/afl/PK-GFF"');
   expect(html).toContain('data-act="park" data-reg="PK-GFF"');
   const mxHtml = renderPage("t", rows, { live: true, lastPoll: null, aogDays: 3 }, "maintenance");
   expect(mxHtml).toContain('data-act="release" data-id="3"');

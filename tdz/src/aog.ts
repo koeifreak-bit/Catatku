@@ -106,7 +106,7 @@ export class AdsbLol implements AdsbFeed {
       const res = await this.fetchFn(`https://api.adsb.lol/v2/hex/${hexes.slice(i, i + 40).join(",")}`, {
         headers: { Accept: "application/json", "User-Agent": "ijv-vamsys-tdz/1.0 (virtual airline fleet status)" },
       });
-      if (!res.ok) throw new Error(`adsb.lol ${res.status}`);
+      if (!res.ok) throw new Error(`adsb.lol ${res.status}: ${(await res.text()).slice(0, 200)}`);
       out.push(...(((await res.json()) as { ac?: AdsbTarget[] }).ac ?? []));
     }
     return out;
@@ -135,13 +135,15 @@ export async function pollAog(
   let targets: AdsbTarget[];
   try {
     targets = await feed.lookup(tracked.map((a) => a.hex.toLowerCase()));
-  } catch {
+  } catch (e) {
+    console.log(JSON.stringify({ adsbError: String(e) }));
     state.feedHealthySince = null; // outage: restart the safety clock
     await store.put(KEY, JSON.stringify(state));
     return [];
   }
   // A whole fleet invisible at once means the feed is broken, not that everything is grounded.
   if (targets.length === 0 && tracked.length >= 20) {
+    console.log(JSON.stringify({ adsbEmpty: tracked.length }));
     if (state.feedHealthySince !== null) {
       state.feedHealthySince = null;
       await store.put(KEY, JSON.stringify(state));

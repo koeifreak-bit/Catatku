@@ -4,6 +4,7 @@ import { VamsysApi } from "./vamsys";
 import { inMaintenance, loadState, onPirep, releaseDue, type MxEvent } from "./maintenance";
 import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
+import { renderAfl, buildAfl } from "./afl";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
 import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
@@ -117,6 +118,57 @@ async function statusRows(env: Env, mayRefreshList = true) {
     }),
   );
   return { rows: buildRows(aircraft, mx, st, MX_CONFIG, AOG_CONFIG), st };
+}
+
+/** id -> label map cached in KV for a day (airports: ICAO, pilots: name). */
+async function cachedMap(env: Env, key: string, load: () => Promise<Record<string, string>>, mayRefresh = true): Promise<Record<string, string>> {
+  const raw = await env.TDZ_KV.get(key);
+  if (raw) {
+    const c = JSON.parse(raw) as { at: string; map: Record<string, string> };
+    if (!mayRefresh || Date.now() - new Date(c.at).getTime() < 86_400_000) return c.map;
+  }
+  if (!mayRefresh) return {};
+  try {
+    const map = await load();
+    await env.TDZ_KV.put(key, JSON.stringify({ at: new Date().toISOString(), map }));
+    return map;
+  } catch (e) {
+    console.log(JSON.stringify({ cachedMapError: key, error: String(e) }));
+    return raw ? (JSON.parse(raw) as { map: Record<string, string> }).map : {};
+  }
+}
+
+async function aflInput(env: Env, reg: string) {
+  const client = api(env);
+  // Free plan: 50 subrequests per request. Reuse the cached aircraft list, refresh at most one name map per view.
+  const aircraft = await trackedAircraft(env, client, false);
+  const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const ac = aircraft.find((a) => norm(a.registration) === norm(reg)) ?? aircraft.find((a) => norm(a.registration).endsWith(norm(reg)));
+  if (!ac) return null;
+  const [st, mx, pireps, aogLogRaw] = await Promise.all([
+    aogState(env.TDZ_KV),
+    loadState(env.TDZ_KV, ac.id),
+    client.listPirepsByAircraft(ac.id, 50),
+    env.TDZ_KV.get("aog:log"),
+  ]);
+  let refreshed = false;
+  const airports = await cachedMap(env, "map:airports", async () => {
+    refreshed = true;
+    return Object.fromEntries((await client.listAirports()).map((a) => [String(a.id), a.icao ?? a.iata ?? String(a.id)]));
+  });
+  const pilots = await cachedMap(env, "map:pilots", async () => Object.fromEntries((await client.listPilots()).map((p) => [String(p.id), p.name || p.username])), !refreshed);
+  const results = new Map<number, Result>();
+  await Promise.all(
+    pireps.map(async (p) => {
+      const r = await env.TDZ_KV.get(`result:${p.id}`);
+      if (r) results.set(p.id, JSON.parse(r) as Result);
+    }),
+  );
+  const row = buildRows([ac], new Map(mx ? [[ac.id, mx]] : []), st, MX_CONFIG, AOG_CONFIG)[0]!;
+  return {
+    aircraft: ac, row, pireps, results, airports, pilots, mx: mx ?? null, aog: st,
+    aogLog: JSON.parse(aogLogRaw ?? "[]") as AogEvent[], mxCfg: MX_CONFIG, live: !isAogDryRun(env), lastPoll: st.lastPoll,
+  };
 }
 
 /** One full cycle: TDZ scoring + maintenance (count new PIREPs, start/release checks). */
@@ -294,6 +346,18 @@ export default {
         focus,
       );
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+
+    // GET /afl/<registration>: electronic aircraft flight & technical log (HTML; ?format=json for JSON)
+    const afl = req.method === "GET" && url.pathname.match(/^\/afl\/([^/]+)\/?$/);
+    if (afl) {
+      const input = await aflInput(env, decodeURIComponent(afl[1]!));
+      if (!input) return new Response("Aircraft not found (or in an excluded historic fleet).", { status: 404 });
+      if (url.searchParams.get("format") === "json") {
+        const { sectors, defects, history, totals } = buildAfl(input);
+        return json({ aircraft: input.aircraft, status: input.row, totals, defects, sectors, history, maintenance: input.mx });
+      }
+      return new Response(renderAfl(input), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
 
     // POST /discord/interactions: Discord slash commands (signed by Discord; no admin token)
