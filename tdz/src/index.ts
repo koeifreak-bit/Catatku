@@ -5,6 +5,8 @@ import { inMaintenance, loadState, onPirep, releaseDue, type MxEvent } from "./m
 import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
 import { renderAfl, buildAfl } from "./afl";
+import { addDefect, buildModel, closeDefects, faultByCode, FAULTS, loadDefects, openIndex, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
+import { renderDefectsPage } from "./defects-page";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
 import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
@@ -27,6 +29,10 @@ export interface Env {
   /** Discord application public key (slash commands). */
   DISCORD_PUBLIC_KEY?: string;
   DISCORD_APP_ID?: string;
+  /** "on" = generate random defects after flights from the imported real-data model (default off: pilot reports only). */
+  DEFECT_GEN?: string;
+  /** Chance of a generated defect per sector (default 0.02). */
+  DEFECT_RATE?: string;
   /** Discord channel webhook for grounded/released posts (secret). */
   DISCORD_WEBHOOK_URL?: string;
   /** Discord channel webhook for VVIP movements (GIA1–GIA9), secret. */
@@ -138,25 +144,39 @@ async function cachedMap(env: Env, key: string, load: () => Promise<Record<strin
   }
 }
 
+/** Pilot id → name, plus "u:<USERNAME>" → name (to check the pilot ID on the defect form). */
+const pilotMap = (env: Env, client: VamsysApi, mayRefresh = true) =>
+  cachedMap(
+    env,
+    "map:pilots:v2",
+    async () =>
+      Object.fromEntries((await client.listPilots()).flatMap((p) => [[String(p.id), p.name || p.username], [`u:${p.username.toUpperCase()}`, p.name || p.username]])),
+    mayRefresh,
+  );
+
+const normReg = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const findAircraft = (list: TrackedAircraft[], reg: string) =>
+  list.find((a) => normReg(a.registration) === normReg(reg)) ?? (normReg(reg).length >= 3 ? list.find((a) => normReg(a.registration).endsWith(normReg(reg))) : undefined);
+
 async function aflInput(env: Env, reg: string) {
   const client = api(env);
   // Free plan: 50 subrequests per request. Reuse the cached aircraft list, refresh at most one name map per view.
   const aircraft = await trackedAircraft(env, client, false);
-  const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const ac = aircraft.find((a) => norm(a.registration) === norm(reg)) ?? aircraft.find((a) => norm(a.registration).endsWith(norm(reg)));
+  const ac = findAircraft(aircraft, reg);
   if (!ac) return null;
-  const [st, mx, pireps, aogLogRaw] = await Promise.all([
+  const [st, mx, pireps, aogLogRaw, defects] = await Promise.all([
     aogState(env.TDZ_KV),
     loadState(env.TDZ_KV, ac.id),
     client.listPirepsByAircraft(ac.id, 50),
     env.TDZ_KV.get("aog:log"),
+    loadDefects(env.TDZ_KV, ac.id),
   ]);
   let refreshed = false;
   const airports = await cachedMap(env, "map:airports", async () => {
     refreshed = true;
     return Object.fromEntries((await client.listAirports()).map((a) => [String(a.id), a.icao ?? a.iata ?? String(a.id)]));
   });
-  const pilots = await cachedMap(env, "map:pilots", async () => Object.fromEntries((await client.listPilots()).map((p) => [String(p.id), p.name || p.username])), !refreshed);
+  const pilots = await pilotMap(env, client, !refreshed);
   const results = new Map<number, Result>();
   await Promise.all(
     pireps.map(async (p) => {
@@ -168,7 +188,87 @@ async function aflInput(env: Env, reg: string) {
   return {
     aircraft: ac, row, pireps, results, airports, pilots, mx: mx ?? null, aog: st,
     aogLog: JSON.parse(aogLogRaw ?? "[]") as AogEvent[], mxCfg: MX_CONFIG, live: !isAogDryRun(env), lastPoll: st.lastPoll,
+    defects, faults: FAULTS,
   };
+}
+
+interface DiscordUser { id: string; username: string; global_name?: string | null }
+
+const MEL_TAG = "[MEL]";
+const withMelTag = (remarks: string | null, line: string | null) => {
+  const kept = (remarks ?? "").split("\n").filter((l) => !l.startsWith(MEL_TAG));
+  if (line) kept.push(`${MEL_TAG} ${line}`);
+  return kept.join("\n").trim() || null;
+};
+
+/** Keep the open/deferred items in the aircraft's vAMSYS internal remarks (dispatch sees them). */
+async function syncMelRemarks(env: Env, client: VamsysApi, ac: { id: number; fleetId: number }, open: Defect[]) {
+  if (isAogDryRun(env)) return;
+  try {
+    const cur = await client.getAircraft(ac.fleetId, ac.id);
+    const next = withMelTag(cur.internal_remarks, remarksLine(open));
+    if (next !== cur.internal_remarks) await client.updateAircraft(ac.fleetId, ac.id, { internal_remarks: next });
+  } catch (e) {
+    console.log(JSON.stringify({ melRemarksError: String(e), aircraftId: ac.id }));
+  }
+}
+
+async function postDefectEvents(env: Env, events: FleetEvent[]) {
+  try {
+    await postWebhook(env.DISCORD_WEBHOOK_URL, events);
+  } catch (e) {
+    console.log(JSON.stringify({ discordError: String(e) }));
+  }
+}
+
+const defectEvent = (d: Defect, kind: "defect" | "defect-closed"): FleetEvent => ({
+  kind,
+  registration: d.registration,
+  reason: kind === "defect"
+    ? `**${d.ref}** · ATA ${String(d.ata).padStart(2, "0")} · ${d.title}${d.description ? `\n> ${d.description.slice(0, 200)}` : ""}\n${d.cat === "NOGO" ? "**NO-GO**: aircraft AOG until rectified" : `Deferred **MEL ${d.code} Cat ${d.cat}**, rectify by ${d.deadline?.slice(0, 10)}${d.ops ? `\n(O) ${d.ops}` : ""}`}\nReported by ${d.reportedBy.name}${d.flight ? ` · ${d.flight}` : ""}`
+    : `**${d.ref}** · ${d.title}\n${d.action ?? ""} ${d.crs ? `(${d.crs})` : ""}`,
+  until: kind === "defect" ? d.repairDue : undefined,
+});
+
+/** Raise a defect: record it, NO-GO → incident AOG until the repair is done, GO → MEL remark. */
+async function raiseDefect(env: Env, client: VamsysApi, ac: TrackedAircraft, fault: Fault, input: { description?: string; reportedBy: Defect["reportedBy"]; flight?: string | null }) {
+  const { defect, open } = await addDefect(env.TDZ_KV, fault, ac, input);
+  if (fault.cat === "NOGO") {
+    const list = await trackedAircraft(env, client, false);
+    const res = await park(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], {
+      dryRun: isAogDryRun(env),
+      note: `Auto AOG: NO-GO defect ${defect.ref} ${fault.title}`,
+      until: new Date(defect.repairDue),
+      inMaintenance: (id) => inMaintenance(env.TDZ_KV, id),
+    });
+    await rememberAog(env, res.events);
+  }
+  await syncMelRemarks(env, client, ac, open);
+  await postDefectEvents(env, [defectEvent(defect, "defect")]);
+  return defect;
+}
+
+/** Automatic CRS for every defect whose simulated repair time is over (or one defect closed by staff). */
+async function defectCycle(env: Env, client: VamsysApi, ref?: string) {
+  const done = await closeDefects(env.TDZ_KV, { ref });
+  if (!done.length) return [];
+  const list = await trackedAircraft(env, client, false);
+  for (const d of done) {
+    const ac = list.find((a) => a.id === d.aircraftId);
+    if (!ac) continue;
+    await syncMelRemarks(env, client, ac, d.open);
+    // Staff closed a NO-GO item early: lift its incident AOG too.
+    if (ref && d.closed.some((x) => x.cat === "NOGO")) {
+      const st = await aogState(env.TDZ_KV);
+      if (st.aog[String(ac.id)]?.note?.includes(ref)) {
+        const r = await unpark(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], { dryRun: isAogDryRun(env), inMaintenance: (id) => inMaintenance(env.TDZ_KV, id) });
+        await rememberAog(env, r.events);
+      }
+    }
+  }
+  const closed = done.flatMap((d) => d.closed);
+  await postDefectEvents(env, closed.map((d) => defectEvent(d, "defect-closed")));
+  return closed;
 }
 
 /** One full cycle: TDZ scoring + maintenance (count new PIREPs, start/release checks). */
@@ -239,6 +339,14 @@ async function cycle(env: Env, forceAog = false) {
       }
       mxEvents.push(e);
     }
+    // Optional: simulated defects from the imported real-world model (DEFECT_GEN=on). Off by default.
+    if (env.DEFECT_GEN === "on" && !SKIP_AUTO_AOG.has(p.status) && p.aircraft_id && p.type !== "claim") {
+      const list = await trackedAircraft(env, client, false);
+      const ac = list.find((a) => a.id === p.aircraft_id);
+      const model = ac ? (JSON.parse((await env.TDZ_KV.get("defects:model")) ?? "null") as DefectModel | null) : null;
+      const fault = ac ? pickFault(model, ac.fleetCode ?? "*", Math.random, Number(env.DEFECT_RATE ?? "0.02")) : null;
+      if (ac && fault) await raiseDefect(env, client, ac, fault, { reportedBy: { name: "Crew report (simulated)", via: "simulated" }, flight: p.callsign, description: "" });
+    }
     // Auto AOG when the airline's scoring rules flag a wing strike, tail strike or overweight landing.
     if (SKIP_AUTO_AOG.has(p.status) || !p.aircraft_id) return;
     await needDetail();
@@ -278,6 +386,11 @@ async function cycle(env: Env, forceAog = false) {
     }
   }
   await notifyDiscord(env, mxEvents, [...incidentAog, ...aogEvents]);
+  try {
+    await defectCycle(env, client);
+  } catch (e) {
+    console.log(JSON.stringify({ defectCycleError: String(e) }));
+  }
   // VVIP movements (GIA1–GIA9) from the live flight map, plus arrivals collected above.
   if (env.DISCORD_VVIP_WEBHOOK_URL) {
     try {
@@ -322,7 +435,7 @@ export default {
     );
   },
 
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/health") return json({ ok: true, dryRun: isDryRun(env), maintenanceDryRun: isMxDryRun(env), aogDryRun: isAogDryRun(env) });
 
@@ -355,9 +468,71 @@ export default {
       if (!input) return new Response("Aircraft not found (or in an excluded historic fleet).", { status: 404 });
       if (url.searchParams.get("format") === "json") {
         const { sectors, defects, history, totals } = buildAfl(input);
-        return json({ aircraft: input.aircraft, status: input.row, totals, defects, sectors, history, maintenance: input.mx });
+        return json({ aircraft: input.aircraft, status: input.row, totals, techLog: input.defects, generated: defects, sectors, history, maintenance: input.mx });
       }
-      return new Response(renderAfl(input), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(renderAfl({ ...input, msg: url.searchParams.get("msg") }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+
+    // POST /afl/<reg>/defect: pilot write-up from the e-AFL page (form: pilot, fault, details, flight)
+    const rep = req.method === "POST" && url.pathname.match(/^\/afl\/([^/]+)\/defect$/);
+    if (rep) {
+      const f = await req.formData();
+      const client = api(env);
+      const ac = findAircraft(await trackedAircraft(env, client, false), decodeURIComponent(rep[1]!));
+      const fault = faultByCode(String(f.get("fault") ?? ""));
+      const pilotId = String(f.get("pilot") ?? "").trim().toUpperCase();
+      const back = (msg: string, status = 303) => new Response(null, { status, headers: { location: `/afl/${encodeURIComponent(ac?.registration ?? rep[1]!)}?msg=${encodeURIComponent(msg)}#report` } });
+      if (!ac) return new Response("Aircraft not found", { status: 404 });
+      if (!fault) return back("Choose a fault from the list.");
+      const details = String(f.get("details") ?? "").trim();
+      if (fault.code === "00-00" && details.length < 5) return back("Describe the fault for 'Other'.");
+      const pilots = await pilotMap(env, client);
+      const name = pilots[`u:${pilotId}`];
+      if (!name) return back(`Pilot ID ${pilotId || "(empty)"} not found. Use your vAMSYS pilot ID, e.g. IJV0123.`);
+      const d = await raiseDefect(env, client, ac, fault, { description: details, flight: String(f.get("flight") ?? "").trim().toUpperCase().slice(0, 12) || null, reportedBy: { name: `${pilotId} ${name}`, username: pilotId, via: "web" } });
+      return back(`Tech log entry ${d.ref} recorded.`);
+    }
+
+    // POST /defects/rectify?ref=PK-GFF/0003: maintenance control closes a defect now (CRS by staff)
+    if (req.method === "POST" && url.pathname === "/defects/rectify") {
+      const ref = url.searchParams.get("ref") ?? "";
+      if (!(await openIndex(env.TDZ_KV))[ref]) return json({ error: "no open defect with that reference" }, 404);
+      const closed = await defectCycle(env, api(env), ref);
+      return json({ closed: closed.map((d) => d.ref) });
+    }
+
+    // POST /defects/import: real-world defect data (CSV) → fault model for the generator
+    if (req.method === "POST" && url.pathname === "/defects/import") {
+      let csv = "";
+      const type = req.headers.get("content-type") ?? "";
+      if (type.includes("multipart/form-data")) {
+        const f = (await req.formData()).get("file");
+        csv = typeof f === "string" ? f : f ? await (f as File).text() : "";
+      } else csv = await req.text();
+      try {
+        const model = buildModel(csv);
+        if (!model.records) throw new Error("no data rows");
+        await env.TDZ_KV.put("defects:model", JSON.stringify(model));
+        if (type.includes("multipart/form-data")) return new Response(null, { status: 303, headers: { location: `/defects?msg=${encodeURIComponent(`Imported ${model.records} records (${model.matched} matched to faults).`)}` } });
+        return json({ records: model.records, matched: model.matched, types: Object.keys(model.types).length });
+      } catch (e) {
+        if (type.includes("multipart/form-data")) return new Response(null, { status: 303, headers: { location: `/defects?msg=${encodeURIComponent(`Import failed: ${(e as Error).message}`)}` } });
+        return json({ error: (e as Error).message }, 400);
+      }
+    }
+
+    // GET /defects: fleet-wide open / deferred items + real-data model
+    if (req.method === "GET" && url.pathname === "/defects") {
+      const client = api(env);
+      const [list, idx, modelRaw, st] = await Promise.all([trackedAircraft(env, client, false), openIndex(env.TDZ_KV), env.TDZ_KV.get("defects:model"), aogState(env.TDZ_KV)]);
+      const ids = [...new Set(Object.values(idx).map((v) => v.aircraftId))];
+      const open = (await Promise.all(ids.map((id) => loadDefects(env.TDZ_KV, id)))).flat().filter((d) => d.status !== "rectified");
+      const model = modelRaw ? (JSON.parse(modelRaw) as DefectModel) : null;
+      if (url.searchParams.get("format") === "json") return json({ open, model });
+      return new Response(
+        renderDefectsPage({ open, model, faults: FAULTS, live: !isAogDryRun(env), lastPoll: st.lastPoll, gen: env.DEFECT_GEN === "on", rate: Number(env.DEFECT_RATE ?? "0.02"), msg: url.searchParams.get("msg"), fleetTypes: [...new Set(list.map((a) => a.fleetCode ?? ""))].filter(Boolean).sort() }),
+        { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+      );
     }
 
     // POST /discord/interactions: Discord slash commands (signed by Discord; no admin token)
@@ -367,6 +542,46 @@ export default {
       if (!ok) return new Response("invalid request signature", { status: 401 });
       const i = JSON.parse(body) as { type: number; data?: { name: string; options?: { name: string; value: string }[] } };
       if (i.type === 1) return json({ type: 1 }); // PING
+      if (i.type === 4 && i.data?.name === "defect") {
+        // Autocomplete for the fault option.
+        const q = String(i.data.options?.find((o) => (o as { focused?: boolean }).focused)?.value ?? "").toLowerCase();
+        const hits = FAULTS.filter((f) => !q || `${f.ata} ${f.title} ${f.keys.join(" ")}`.toLowerCase().includes(q)).slice(0, 25);
+        return json({ type: 8, data: { choices: hits.map((f) => ({ name: `ATA ${String(f.ata).padStart(2, "0")} · ${f.title} (${f.cat === "NOGO" ? "NO-GO" : `MEL ${f.cat}`})`.slice(0, 100), value: f.code })) } });
+      }
+      if (i.type === 2 && i.data?.name === "defect") {
+        const opt = (n: string) => String(i.data!.options?.find((o) => o.name === n)?.value ?? "").trim();
+        const user = (i as { member?: { user?: DiscordUser; nick?: string | null }; user?: DiscordUser }).member?.user ?? (i as { user?: DiscordUser }).user;
+        const token = (i as { token?: string }).token ?? "";
+        const reply = async (content: string) => {
+          await fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APP_ID}/${token}/messages/@original`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+          });
+        };
+        ctx.waitUntil(
+          (async () => {
+            try {
+              const client = api(env);
+              const ac = findAircraft(await trackedAircraft(env, client, false), opt("registration"));
+              const fault = faultByCode(opt("fault")) ?? FAULTS.find((f) => f.title.toLowerCase().includes(opt("fault").toLowerCase()));
+              if (!ac) return reply(`Aircraft **${opt("registration")}** not found (historic fleets have no tech log).`);
+              if (!fault) return reply("Pick a fault from the list (start typing, e.g. *APU*, *light*, *lavatory*).");
+              const who = user?.global_name || user?.username || "Discord user";
+              const d = await raiseDefect(env, client, ac, fault, { description: opt("details"), flight: opt("flight").toUpperCase() || null, reportedBy: { name: who, discordId: user?.id ?? null, via: "discord" } });
+              await reply(
+                `📝 **${d.ref}** recorded: ATA ${String(d.ata).padStart(2, "0")} · ${d.title}\n` +
+                  (d.cat === "NOGO" ? `⛔ **NO-GO**: ${ac.registration} is AOG until rectified (<t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>).` : `Deferred **MEL ${d.code} Cat ${d.cat}**, rectify by ${d.deadline?.slice(0, 10)}. Repair planned <t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>.${d.ops ? `\n(O) ${d.ops}` : ""}`) +
+                  `\nhttps://vamsys-tdz.koeifreak.workers.dev/afl/${ac.registration}`,
+              );
+            } catch (e) {
+              console.log(JSON.stringify({ defectCommandError: String(e) }));
+              await reply("Could not record the defect, please try again.").catch(() => {});
+            }
+          })(),
+        );
+        return json({ type: 5 }); // "thinking…", answered above
+      }
       if (i.type === 2 && i.data) {
         // Must answer within 3 s: use the cached aircraft list only.
         const { rows } = await statusRows(env, false);

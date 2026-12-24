@@ -51,5 +51,5 @@ it("renders the e-AFL page", () => {
   expect(html).toContain("Released to service");
   expect(html).toContain("TL-3-1");
   expect(html).toContain("vamsys.io/orwell/flight-centre/pireps/1/review");
-  expect(html).not.toContain("<script>");
+  expect(html).toContain('action="/afl/PK-GFF/defect"');
 });

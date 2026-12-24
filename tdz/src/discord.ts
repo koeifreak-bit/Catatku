@@ -32,6 +32,17 @@ export const COMMANDS = [
     type: 1,
     options: [{ name: "registration", description: "e.g. PK-GFF or GFF", type: 3, required: true }],
   },
+  {
+    name: "defect",
+    description: "Write up an aircraft defect in the e-AFL tech log (e.g. APU inop, lights, lavatory)",
+    type: 1,
+    options: [
+      { name: "registration", description: "Aircraft, e.g. PK-GFF or GFF", type: 3, required: true },
+      { name: "fault", description: "Start typing: APU, light, lavatory, pack, brake…", type: 3, required: true, autocomplete: true },
+      { name: "details", description: "What you observed (optional)", type: 3, required: false, max_length: 300 },
+      { name: "flight", description: "Your flight / callsign (optional), e.g. GIA102", type: 3, required: false, max_length: 12 },
+    ],
+  },
 ];
 
 const fmt = (iso?: string) => (iso ? `<t:${Math.floor(Date.parse(iso) / 1000)}:f>` : "–");
@@ -124,7 +135,7 @@ export function commandReply(name: string, options: { name: string; value: strin
 }
 
 export interface FleetEvent {
-  kind: "mx-start" | "mx-extend" | "mx-release" | "aog" | "aog-release";
+  kind: "mx-start" | "mx-extend" | "mx-release" | "aog" | "aog-release" | "defect" | "defect-closed";
   /** Pilot whose flight caused the grounding (PIREP-triggered events only). */
   pilot?: { username?: string | null; name?: string | null; discord_id?: string | null } | null;
   callsign?: string | null;
@@ -171,6 +182,10 @@ function embedFor(e: FleetEvent): { title: string; description: string; color: n
         return { title: `⛔ ${reg} AOG`, description: e.reason ?? (e.lastFlown ? `Real aircraft not flown since ${e.lastFlown.slice(0, 10)}` : ""), color: RED };
       case "aog-release":
         return { title: `✅ ${reg} back in service`, description: "Released from AOG.", color: GREEN };
+      case "defect":
+        return { title: `📝 ${reg} tech log entry`, description: `${e.reason ?? ""}${e.until ? `\nRepair complete ${fmt(e.until)} (${rel(e.until)})` : ""}\n${PUBLIC_PAGE}/afl/${reg}`, color: AMBER };
+      case "defect-closed":
+        return { title: `✅ ${reg} defect rectified`, description: e.reason ?? "", color: GREEN };
     }
   }
 }

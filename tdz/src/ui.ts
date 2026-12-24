@@ -71,7 +71,7 @@ details.bulk summary{cursor:pointer;color:var(--acc);font-weight:500}details.bul
 @media print{.appbar,.tools,.btn{display:none!important}body{background:#fff}.panel{border-color:#999}}
 `;
 
-export function layout(opts: { title: string; active: "aog" | "maintenance" | "afl"; live: boolean; lastPoll: string | null; body: string; script?: string }) {
+export function layout(opts: { title: string; active: "aog" | "maintenance" | "afl" | "defects"; live: boolean; lastPoll: string | null; body: string; script?: string }) {
   const nav = (href: string, key: string, label: string) => `<a href="${href}" class="${opts.active === key ? "on" : ""}">${label}</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(opts.title)}</title>
@@ -80,7 +80,7 @@ export function layout(opts: { title: string; active: "aog" | "maintenance" | "a
 <style>${CSS}</style></head><body>
 <header class="appbar">
   <div class="brand"><span class="mk">IJV</span>Fleet Technical Services<small>Indonesia Journey Virtual</small></div>
-  <nav class="nav">${nav("/aog", "aog", "Fleet status")}${nav("/maintenance", "maintenance", "Maintenance")}${opts.active === "afl" ? `<a class="on">e-AFL</a>` : ""}</nav>
+  <nav class="nav">${nav("/aog", "aog", "Fleet status")}${nav("/maintenance", "maintenance", "Maintenance")}${nav("/defects", "defects", "Defects")}${opts.active === "afl" ? `<a class="on">e-AFL</a>` : ""}</nav>
   <div class="right"><span><span class="dot${opts.live ? "" : " off"}"></span>${opts.live ? "Live" : "Test mode"}</span><span class="hide-s mono">ADS-B ${esc(utc(opts.lastPoll))} UTC</span></div>
 </header>
 <main class="wrap">${opts.body}

@@ -132,37 +132,7 @@ export async function pollAog(
   const events: AogEvent[] = [];
   const tracked = aircraft.filter((a) => a.hex && !cfg.excludedFleetIds.includes(a.fleetId));
 
-  let targets: AdsbTarget[];
-  try {
-    targets = await feed.lookup(tracked.map((a) => a.hex.toLowerCase()));
-  } catch (e) {
-    console.log(JSON.stringify({ adsbError: String(e) }));
-    state.feedHealthySince = null; // outage: restart the safety clock
-    await store.put(KEY, JSON.stringify(state));
-    return [];
-  }
-  // A whole fleet invisible at once means the feed is broken, not that everything is grounded.
-  if (targets.length === 0 && tracked.length >= 20) {
-    console.log(JSON.stringify({ adsbEmpty: tracked.length }));
-    if (state.feedHealthySince !== null) {
-      state.feedHealthySince = null;
-      await store.put(KEY, JSON.stringify(state));
-    }
-    return [];
-  }
-  state.feedHealthySince ??= now.toISOString();
-  state.lastPoll = now.toISOString();
-
-  const byHex = new Map(tracked.map((a) => [a.hex.toLowerCase(), a]));
-  const flyingNow = new Map<number, AdsbTarget>();
-  for (const t of targets) {
-    const a = byHex.get(t.hex.toLowerCase());
-    if (a && isAirborne(t, cfg)) flyingNow.set(a.id, t);
-  }
-
-  const feedOk = now.getTime() - new Date(state.feedHealthySince).getTime() >= cfg.feedHealthyForDays * DAY;
-
-  // Incident AOG (strike / overweight): release automatically when the inspection time is over.
+  // Incident AOG (strike / overweight / NO-GO defect): release when its time is over. Runs even when the ADS-B feed is down.
   for (const [k, held] of Object.entries(state.aog)) {
     if (!held.until || new Date(held.until) > now) continue;
     const id = Number(k);
@@ -178,6 +148,36 @@ export async function pollAog(
     state.lastAirborne[k] = now.toISOString(); // fresh 3-day ADS-B grace
     events.push({ kind: "release", aircraftId: id, registration: held.registration, lastFlown: held.lastFlown, dryRun: opts.dryRun, at: now.toISOString() });
   }
+
+  let targets: AdsbTarget[];
+  try {
+    targets = await feed.lookup(tracked.map((a) => a.hex.toLowerCase()));
+  } catch (e) {
+    console.log(JSON.stringify({ adsbError: String(e) }));
+    state.feedHealthySince = null; // outage: restart the safety clock
+    await store.put(KEY, JSON.stringify(state));
+    return events;
+  }
+  // A whole fleet invisible at once means the feed is broken, not that everything is grounded.
+  if (targets.length === 0 && tracked.length >= 20) {
+    console.log(JSON.stringify({ adsbEmpty: tracked.length }));
+    if (state.feedHealthySince !== null || events.length) {
+      state.feedHealthySince = null;
+      await store.put(KEY, JSON.stringify(state));
+    }
+    return events;
+  }
+  state.feedHealthySince ??= now.toISOString();
+  state.lastPoll = now.toISOString();
+
+  const byHex = new Map(tracked.map((a) => [a.hex.toLowerCase(), a]));
+  const flyingNow = new Map<number, AdsbTarget>();
+  for (const t of targets) {
+    const a = byHex.get(t.hex.toLowerCase());
+    if (a && isAirborne(t, cfg)) flyingNow.set(a.id, t);
+  }
+
+  const feedOk = now.getTime() - new Date(state.feedHealthySince).getTime() >= cfg.feedHealthyForDays * DAY;
 
   for (const a of tracked) {
     const k = String(a.id);
