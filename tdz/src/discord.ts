@@ -32,6 +32,7 @@ export const COMMANDS = [
     type: 1,
     options: [{ name: "registration", description: "e.g. PK-GFF or GFF", type: 3, required: true }],
   },
+  { name: "serviceability", description: "Aircraft serviceability telex: 14-day forecast, check saving, maintenance & grounded", type: 1 },
   {
     name: "defect",
     description: "Write up an aircraft defect in the e-AFL tech log (e.g. APU inop, lights, lavatory)",

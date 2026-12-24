@@ -7,6 +7,8 @@ import { buildRows, renderPage } from "./status-page";
 import { renderAfl, buildAfl } from "./afl";
 import { addDefect, buildModel, closeDefects, extendHil, faultByCode, FAULTS, hilDue, loadDefects, openIndex, overdue, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
 import { renderDefectsPage } from "./defects-page";
+import { serviceabilityTelex } from "./telex";
+import { esc, layout } from "./ui";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
 import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
@@ -331,6 +333,23 @@ async function defectCycle(env: Env, client: VamsysApi, ref?: string) {
   return closed;
 }
 
+/** Serviceability telex from the current sim state (cached aircraft list only: fast enough for Discord). */
+async function telexText(env: Env) {
+  const client = api(env);
+  const aircraft = await trackedAircraft(env, client, false);
+  const [aog, idx] = await Promise.all([aogState(env.TDZ_KV), openIndex(env.TDZ_KV)]);
+  const mx = new Map<number, Awaited<ReturnType<typeof loadState>> & object>();
+  await Promise.all(
+    aircraft.map(async (a) => {
+      const m = await loadState(env.TDZ_KV, a.id);
+      if (m) mx.set(a.id, m);
+    }),
+  );
+  const ids = [...new Set(Object.values(idx).map((v) => v.aircraftId))];
+  const defects = (await Promise.all(ids.map((id) => loadDefects(env.TDZ_KV, id)))).flat();
+  return serviceabilityTelex({ aircraft, mx, aog, defects, mxCfg: MX_CONFIG });
+}
+
 /** One full cycle: TDZ scoring + maintenance (count new PIREPs, start/release checks). */
 async function cycle(env: Env, forceAog = false) {
   const client = api(env);
@@ -565,6 +584,23 @@ export default {
       return json({ closed: closed.map((d) => d.ref) });
     }
 
+    // GET /reports/serviceability: aircraft serviceability telex (text; ?format=html for the page view)
+    if (req.method === "GET" && url.pathname === "/reports/serviceability") {
+      const text = await telexText(env);
+      if (url.searchParams.get("format") !== "html") return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+      const st = await aogState(env.TDZ_KV);
+      return new Response(
+        layout({
+          title: "IJV aircraft serviceability",
+          active: "telex",
+          live: !isAogDryRun(env),
+          lastPoll: st.lastPoll,
+          body: `<div class="crumbs">Fleet Technical Services / Serviceability telex</div><div class="head"><div><h1>Aircraft serviceability</h1><div class="sub">14-day forecast from maintenance periods, AOG and open NO-GO defects. Also on Discord: <span class="mono">/serviceability</span></div></div><div><a class="btn" href="/reports/serviceability">Plain text</a></div></div><section class="panel"><pre class="mono" style="margin:0;padding:14px;overflow-x:auto;line-height:1.5">${esc(text)}</pre></section>`,
+        }),
+        { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+      );
+    }
+
     // POST /defects/extend?ref=…: HIL repair-interval extension (Cat B/C, one time)
     if (req.method === "POST" && url.pathname === "/defects/extend") {
       const r = await extendHil(env.TDZ_KV, url.searchParams.get("ref") ?? "");
@@ -621,6 +657,11 @@ export default {
         const q = String(i.data.options?.find((o) => (o as { focused?: boolean }).focused)?.value ?? "").toLowerCase();
         const hits = FAULTS.filter((f) => !q || `${f.ata} ${f.title} ${f.keys.join(" ")}`.toLowerCase().includes(q)).slice(0, 25);
         return json({ type: 8, data: { choices: hits.map((f) => ({ name: `ATA ${String(f.ata).padStart(2, "0")} · ${f.title} (${f.cat === "NOGO" ? "NO-GO" : `MEL ${f.cat}`})`.slice(0, 100), value: f.code })) } });
+      }
+      if (i.type === 2 && i.data?.name === "serviceability") {
+        const text = await telexText(env);
+        const body = text.length > 3900 ? `${text.slice(0, 3880)}\n…` : text;
+        return json({ type: 4, data: { embeds: [{ title: "Aircraft serviceability", url: "https://vamsys-tdz.koeifreak.workers.dev/reports/serviceability?format=html", description: "```\n" + body + "\n```", color: 0x0b5cc4 }], allowed_mentions: { parse: [] } } });
       }
       if (i.type === 2 && i.data?.name === "defect") {
         const opt = (n: string) => String(i.data!.options?.find((o) => o.name === n)?.value ?? "").trim();
