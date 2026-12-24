@@ -136,7 +136,7 @@ export function commandReply(name: string, options: { name: string; value: strin
 }
 
 export interface FleetEvent {
-  kind: "mx-start" | "mx-extend" | "mx-release" | "aog" | "aog-release" | "defect" | "defect-closed";
+  kind: "mx-start" | "mx-extend" | "mx-release" | "aog" | "aog-release" | "defect" | "defect-closed" | "telex";
   /** Pilot whose flight caused the grounding (PIREP-triggered events only). */
   pilot?: { username?: string | null; name?: string | null; discord_id?: string | null } | null;
   callsign?: string | null;
@@ -185,6 +185,8 @@ function embedFor(e: FleetEvent): { title: string; description: string; color: n
         return { title: `✅ ${reg} back in service`, description: "Released from AOG.", color: GREEN };
       case "defect":
         return { title: `📝 ${reg} tech log entry`, description: `${e.reason ?? ""}${e.until ? `\nRepair complete ${fmt(e.until)} (${rel(e.until)})` : ""}\n${PUBLIC_PAGE}/afl/${reg}`, color: AMBER };
+      case "telex":
+        return { title: "📨 MCC serviceability telex", description: e.reason ?? "", color: BLUE };
       case "defect-closed":
         return { title: `✅ ${reg} defect rectified`, description: e.reason ?? "", color: GREEN };
     }

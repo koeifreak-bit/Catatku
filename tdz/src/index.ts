@@ -5,10 +5,11 @@ import { inMaintenance, loadState, onPirep, releaseDue, type MxEvent } from "./m
 import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
 import { renderAfl, buildAfl } from "./afl";
-import { addDefect, buildModel, closeDefects, extendHil, faultByCode, FAULTS, hilDue, loadDefects, openIndex, overdue, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
+import { addDefect, buildModel, closeDefects, extendHil, faultByCode, FAULTS, hilDue, otherFault, loadDefects, openIndex, overdue, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
 import { renderDefectsPage } from "./defects-page";
-import { serviceabilityTelex } from "./telex";
-import { esc, layout } from "./ui";
+import { ATA, ataTitle } from "./ata";
+import { entryState, parseTelex, serviceabilityTelex, TELEX_NOTE, type TelexEntry } from "./telex";
+import { renderTelexPage } from "./telex-page";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
 import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
@@ -347,7 +348,61 @@ async function telexText(env: Env) {
   );
   const ids = [...new Set(Object.values(idx).map((v) => v.aircraftId))];
   const defects = (await Promise.all(ids.map((id) => loadDefects(env.TDZ_KV, id)))).flat();
-  return serviceabilityTelex({ aircraft, mx, aog, defects, mxCfg: MX_CONFIG });
+  const plan = await loadPlan(env);
+  return serviceabilityTelex({ aircraft, mx, aog, defects, mxCfg: MX_CONFIG, plan: plan?.entries ?? [] });
+}
+
+interface TelexPlan {
+  importedAt: string;
+  issued: string;
+  ref: string | null;
+  saving: string[];
+  entries: (TelexEntry & { registration?: string; aircraftId?: number })[];
+}
+
+const loadPlan = async (env: Env) => JSON.parse((await env.TDZ_KV.get("telex:plan")) ?? "null") as TelexPlan | null;
+
+/**
+ * Apply the imported MCC telex: aircraft whose period is running are hidden (AOG "MCC TELEX …", released
+ * automatically at the end of the period; grounded without end until staff release them). Telex holds that the
+ * current plan no longer covers (re-import, clear) are lifted. At most `max` aircraft per call (request budget).
+ */
+async function applyTelexPlan(env: Env, client: VamsysApi, max: number, notify = true) {
+  const plan = await loadPlan(env);
+  const list = await trackedAircraft(env, client, false);
+  const st = await aogState(env.TDZ_KV);
+  const now = Date.now();
+  const events: AogEvent[] = [];
+  let n = 0;
+  const done = new Set<string>();
+  for (const e of plan?.entries ?? []) {
+    if (n >= max) break;
+    if (!e.aircraftId || entryState(e, now) !== "active") continue;
+    const k = String(e.aircraftId);
+    if (st.aog[k] || done.has(k)) continue;
+    const ac = list.find((a) => a.id === e.aircraftId);
+    if (!ac) continue;
+    const res = await park(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], {
+      dryRun: isAogDryRun(env),
+      note: `${TELEX_NOTE} ${e.reason}${e.station ? ` | ${e.station}` : ""}`,
+      ...(e.until ? { until: new Date(e.until) } : {}),
+      inMaintenance: (id) => inMaintenance(env.TDZ_KV, id),
+    });
+    events.push(...res.events);
+    done.add(k);
+    n++;
+  }
+  for (const [k, g] of Object.entries(st.aog)) {
+    if (n >= max) break;
+    if (!g.note?.startsWith(TELEX_NOTE)) continue;
+    if (plan?.entries.some((e) => String(e.aircraftId) === k && entryState(e, now) === "active")) continue;
+    const r = await unpark(client, env.TDZ_KV, AOG_CONFIG, list, [g.registration], { dryRun: isAogDryRun(env), inMaintenance: (id) => inMaintenance(env.TDZ_KV, id) });
+    events.push(...r.events);
+    n++;
+  }
+  await rememberAog(env, events);
+  if (notify) await notifyDiscord(env, [], events);
+  return events;
 }
 
 /** One full cycle: TDZ scoring + maintenance (count new PIREPs, start/release checks). */
@@ -470,6 +525,11 @@ async function cycle(env: Env, forceAog = false) {
   } catch (e) {
     console.log(JSON.stringify({ defectCycleError: String(e) }));
   }
+  try {
+    await applyTelexPlan(env, client, results.length ? 1 : 4);
+  } catch (e) {
+    console.log(JSON.stringify({ telexPlanError: String(e) }));
+  }
   // VVIP movements (GIA1–GIA9) from the live flight map, plus arrivals collected above.
   if (env.DISCORD_VVIP_WEBHOOK_URL) {
     try {
@@ -558,13 +618,14 @@ export default {
       const f = await req.formData();
       const client = api(env);
       const ac = findAircraft(await trackedAircraft(env, client, false), decodeURIComponent(rep[1]!));
-      const fault = faultByCode(String(f.get("fault") ?? ""));
+      const code = String(f.get("fault") ?? "");
+      const fault = faultByCode(/^O-\d{2}$/.test(code) ? `${code}-${String(f.get("section") ?? "00").padStart(2, "0")}` : code);
       const pilotId = normPilotId(String(f.get("pilot") ?? ""));
       const back = (msg: string, status = 303) => new Response(null, { status, headers: { location: `/afl/${encodeURIComponent(ac?.registration ?? rep[1]!)}?msg=${encodeURIComponent(msg)}#report` } });
       if (!ac) return new Response("Aircraft not found", { status: 404 });
       if (!fault) return back("Choose a fault from the list.");
       const details = String(f.get("details") ?? "").trim();
-      if (fault.code === "00-00" && details.length < 5) return back("Describe the fault for 'Other'.");
+      if ((fault.code === "00-00" || fault.code.startsWith("O-")) && details.length < 5) return back("Describe the fault in the complaint box for an 'Other' write-up.");
       let name = (await pilotMap(env, client))[`u:${pilotId}`];
       // New pilot since today's cache: reload the list once.
       if (!name && pilotId) {
@@ -584,19 +645,45 @@ export default {
       return json({ closed: closed.map((d) => d.ref) });
     }
 
+    // POST /reports/telex/import (form "telex"): real MCC serviceability telex → sim maintenance plan
+    if (req.method === "POST" && url.pathname === "/reports/telex/import") {
+      const f = await req.formData();
+      const text = String(f.get("telex") ?? "");
+      const back = (msg: string) => new Response(null, { status: 303, headers: { location: `/reports/serviceability?format=html&msg=${encodeURIComponent(msg)}` } });
+      const parsed = parseTelex(text);
+      if (!parsed.entries.length) return back("No maintenance or grounded lines found in that telex.");
+      const client = api(env);
+      const list = await trackedAircraft(env, client, false);
+      const byReg = new Map(list.map((a) => [a.registration.replace(/^PK-/, ""), a]));
+      const entries = parsed.entries.map((e) => {
+        const a = byReg.get(e.reg3);
+        return a ? { ...e, registration: a.registration, aircraftId: a.id } : e;
+      });
+      await env.TDZ_KV.put("telex:plan", JSON.stringify({ importedAt: new Date().toISOString(), issued: parsed.issued, ref: parsed.ref, saving: parsed.saving, entries } satisfies TelexPlan));
+      const ev = await applyTelexPlan(env, client, 12, false);
+      const matched = entries.filter((e) => "aircraftId" in e && e.aircraftId);
+      const active = matched.filter((e) => entryState(e) === "active").length;
+      const sched = matched.filter((e) => entryState(e) === "scheduled").length;
+      await postWebhook(env.DISCORD_WEBHOOK_URL, [
+        { kind: "telex", reason: `**${parsed.ref ?? "Serviceability telex"}** imported: ${matched.length} entries for IJV aircraft (${active} active now, ${sched} scheduled), ${entries.length - matched.length} not in the IJV fleet.\nhttps://vamsys-tdz.koeifreak.workers.dev/reports/serviceability?format=html` },
+      ]).catch(() => {});
+      return back(`Imported ${parsed.ref ?? "telex"}: ${entries.length} entries, ${matched.length} matched to IJV aircraft (${active} active, ${sched} scheduled). ${ev.length} aircraft updated now; the rest follow on the next runs.`);
+    }
+
+    // POST /reports/telex/clear: drop the imported plan (telex holds are lifted over the next runs)
+    if (req.method === "POST" && url.pathname === "/reports/telex/clear") {
+      await env.TDZ_KV.delete("telex:plan");
+      const ev = await applyTelexPlan(env, api(env), 12, false);
+      return new Response(null, { status: 303, headers: { location: `/reports/serviceability?format=html&msg=${encodeURIComponent(`Telex plan cleared, ${ev.length} aircraft released now.`)}` } });
+    }
+
     // GET /reports/serviceability: aircraft serviceability telex (text; ?format=html for the page view)
     if (req.method === "GET" && url.pathname === "/reports/serviceability") {
       const text = await telexText(env);
       if (url.searchParams.get("format") !== "html") return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
-      const st = await aogState(env.TDZ_KV);
+      const [st, plan] = await Promise.all([aogState(env.TDZ_KV), loadPlan(env)]);
       return new Response(
-        layout({
-          title: "IJV aircraft serviceability",
-          active: "telex",
-          live: !isAogDryRun(env),
-          lastPoll: st.lastPoll,
-          body: `<div class="crumbs">Fleet Technical Services / Serviceability telex</div><div class="head"><div><h1>Aircraft serviceability</h1><div class="sub">14-day forecast from maintenance periods, AOG and open NO-GO defects. Also on Discord: <span class="mono">/serviceability</span></div></div><div><a class="btn" href="/reports/serviceability">Plain text</a></div></div><section class="panel"><pre class="mono" style="margin:0;padding:14px;overflow-x:auto;line-height:1.5">${esc(text)}</pre></section>`,
-        }),
+        renderTelexPage({ text, plan, aog: st, live: !isAogDryRun(env), msg: url.searchParams.get("msg") }),
         { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
       );
     }
@@ -654,9 +741,14 @@ export default {
       if (i.type === 1) return json({ type: 1 }); // PING
       if (i.type === 4 && i.data?.name === "defect") {
         // Autocomplete for the fault option.
-        const q = String(i.data.options?.find((o) => (o as { focused?: boolean }).focused)?.value ?? "").toLowerCase();
-        const hits = FAULTS.filter((f) => !q || `${f.ata} ${f.title} ${f.keys.join(" ")}`.toLowerCase().includes(q)).slice(0, 25);
-        return json({ type: 8, data: { choices: hits.map((f) => ({ name: `ATA ${String(f.ata).padStart(2, "0")} · ${f.title} (${f.cat === "NOGO" ? "NO-GO" : `MEL ${f.cat}`})`.slice(0, 100), value: f.code })) } });
+        const q = String(i.data.options?.find((o) => (o as { focused?: boolean }).focused)?.value ?? "").toLowerCase().trim();
+        const fic = q.match(/^(\d{2})-?(\d{2})?$/);
+        const others = fic ? [otherFault(Number(fic[1]), fic[2] ?? "00")].filter((x): x is Fault => Boolean(x)) : ATA.filter((c) => q.length >= 3 && c.title.toLowerCase().includes(q)).map((c) => otherFault(c.ch)!);
+        const hits = [
+          ...FAULTS.filter((f) => f.code !== "00-00" && (!q || `${f.ata} ${f.fic} ${f.title} ${ataTitle(f.ata)} ${f.keys.join(" ")}`.toLowerCase().includes(q))),
+          ...others,
+        ].slice(0, 25);
+        return json({ type: 8, data: { choices: hits.map((f) => ({ name: `${f.fic.slice(0, 2)}-${f.fic.slice(2)} · ${f.title} (${f.log}, ${f.cat === "NOGO" ? "NO-GO" : f.cat === "NAI" ? "NAI" : `MEL ${f.cat}`})`.slice(0, 100), value: f.code })) } });
       }
       if (i.type === 2 && i.data?.name === "serviceability") {
         const text = await telexText(env);
@@ -681,7 +773,8 @@ export default {
               const ac = findAircraft(await trackedAircraft(env, client, false), opt("registration"));
               const fault = faultByCode(opt("fault")) ?? FAULTS.find((f) => f.title.toLowerCase().includes(opt("fault").toLowerCase()));
               if (!ac) return reply(`Aircraft **${opt("registration")}** not found (historic fleets have no tech log).`);
-              if (!fault) return reply("Pick a fault from the list (start typing, e.g. *APU*, *light*, *lavatory*).");
+              if (!fault) return reply("Pick a fault from the list (start typing, e.g. *APU*, *light*, *lavatory*, or an ATA code like *2150*).");
+              if ((fault.code.startsWith("O-") || fault.code === "00-00") && opt("details").length < 5) return reply("For an *Other* write-up, describe the fault in **details**.");
               const who = user?.global_name || user?.username || "Discord user";
               const d = await raiseDefect(env, client, ac, fault, { description: opt("details"), flight: opt("flight").toUpperCase() || null, reportedBy: { name: who, discordId: user?.id ?? null, via: "discord" } });
               await reply(`📝 Entered in **${ac.registration}** ${slipSummary(d)}${d.cat === "NOGO" ? `\nRectification <t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>.` : ""}\nhttps://vamsys-tdz.koeifreak.workers.dev/afl/${ac.registration}`);

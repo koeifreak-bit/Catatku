@@ -90,3 +90,18 @@ it("accepts pilot IDs however they are typed", async () => {
   expect(normPilotId("ijv-robot")).toBe("IJV-ROBOT");
   expect(normPilotId("IJV0383")).toBe("IJV0383");
 });
+
+it("elaborate ATA: other write-ups for any chapter/section and 4-digit FIC matching", async () => {
+  const { otherFault } = await import("../src/defects");
+  const { ATA, ataSection } = await import("../src/ata");
+  expect(ATA.length).toBeGreaterThan(40);
+  expect(ataSection(21, "50")).toBe("Cooling (packs)");
+  expect(faultByCode("O-78-30")).toMatchObject({ fic: "7830", log: "AML", title: "Exhaust: Thrust reverser (other)" });
+  expect(faultByCode("O-25-40")).toMatchObject({ log: "CML", cat: "NAI" });
+  expect(faultByCode("O-53-10")!.cat).toBe("NOGO");
+  expect(otherFault(99)).toBeUndefined();
+  expect(matchFault("7830", "THRUST REVERSER UNLOCKED MSG")!.code).toBe("78-01");
+  expect(matchFault("3340", "landing light burnt out")!.code).toBe("33-01"); // section hit falls back to chapter keywords
+  expect(matchFault("2197", "something odd")!.code).toBe("O-21-00");
+  expect(matchFault("", "APU auto shutdown in flight")!.code).toBe("49-01");
+});

@@ -9,6 +9,7 @@ import type { Result } from "./process";
 import type { PirepSummary } from "./vamsys";
 import { matchAutoAog } from "./auto-aog";
 import { etopsStatus, type Defect as TechLogItem, type Fault } from "./defects";
+import { ATA, fmtAta } from "./ata";
 import { ACTION_SCRIPT, HIL_HEAD, hilRows, RECORD_CSS, SLIP_HEAD, slipRows } from "./defects-page";
 import { STATUS_LABEL, STATUS_TONE, type Row } from "./status-page";
 import { esc, hhmm, layout, tag, utc, utcDate, type Tone } from "./ui";
@@ -172,6 +173,26 @@ export function buildAfl(input: AflInput) {
   return { sectors, defects, history, totals };
 }
 
+const catLabel = (f: Fault) => (f.cat === "NOGO" ? "NO-GO" : f.cat === "NAI" ? "NAI" : `MEL ${f.cat}`);
+
+/** Fault select grouped by ATA chapter; each chapter ends with "Other" (section chosen separately). */
+export function faultOptions(faults: Fault[]) {
+  return ATA.map((c) => {
+    const items = faults.filter((f) => f.ata === c.ch);
+    return `<optgroup label="ATA ${fmtAta(c.ch)} · ${esc(c.title)}">${items
+      .map((f) => `<option value="${esc(f.code)}">${fmtAta(f.ata)}-${esc(f.fic.slice(2))} · ${esc(f.title)} (${f.log}, ${catLabel(f)})</option>`)
+      .join("")}<option value="O-${fmtAta(c.ch)}">${fmtAta(c.ch)} · Other ${esc(c.title.toLowerCase())} fault (describe, choose section)</option></optgroup>`;
+  }).join("");
+}
+
+const SECTION_SCRIPT = (() => {
+  const data = Object.fromEntries(ATA.map((c) => [fmtAta(c.ch), c.sections]));
+  return `const ATA_SECTIONS=${JSON.stringify(data).replace(/</g, "\\u003c")};
+(()=>{const f=document.getElementById("fault"),w=document.getElementById("secwrap"),s=document.getElementById("section");if(!f)return;
+f.addEventListener("change",()=>{const m=f.value.match(/^O-(\\d\\d)$/);w.hidden=!m;if(!m)return;const secs=ATA_SECTIONS[m[1]]||{};
+s.innerHTML=Object.entries(secs).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>'<option value="'+k+'">'+m[1]+'-'+k+' '+v.replace(/</g,"&lt;")+'</option>').join("")})})();`;
+})();
+
 export function renderAfl(input: AflInput): string {
   const { sectors, defects, history, totals } = buildAfl(input);
   const ac = input.aircraft;
@@ -280,7 +301,8 @@ ${items.some((d) => d.log === "CML") ? `<div class="scroll"><table class="grid">
 <form method="post" action="/afl/${encodeURIComponent(ac.registration)}/defect" class="tools" style="border-bottom:0;align-items:flex-end">
 <label>Pilot ID<br><input name="pilot" required placeholder="IJV0123" size="10" autocomplete="username"></label>
 <label>Flight<br><input name="flight" placeholder="GIA102" size="8"></label>
-<label>Fault<br><select name="fault" required><option value="">Select…</option>${(input.faults ?? []).map((f) => `<option value="${esc(f.code)}">${f.log} · ATA ${String(f.ata).padStart(2, "0")} · ${esc(f.title)} (${f.cat === "NOGO" ? "NO-GO" : f.cat === "NAI" ? "NAI" : `MEL ${f.cat}`})</option>`).join("")}</select></label>
+<label>ATA chapter / fault<br><select name="fault" id="fault" required style="max-width:420px"><option value="">Select…</option>${faultOptions(input.faults ?? [])}</select></label>
+<label id="secwrap" hidden>Section<br><select name="section" id="section"></select></label>
 <label style="flex:1;min-width:220px">Complaint<br><input name="details" maxlength="300" placeholder="E.G. APU FAILED TO START ON GROUND, APU FAULT LIGHT ON" style="width:100%;text-transform:uppercase"></label>
 <button class="btn pri">Enter in log</button></form>
 <div class="note" style="padding-top:0">Technical items go to the AML, cabin items to the CML. MEL items are transferred to the Hold Item List and shown to dispatch in vAMSYS; NO-GO items ground the aircraft until rectified.</div>
@@ -298,5 +320,5 @@ ${sectors.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Date<
 ${history.length ? `<div class="scroll"><table class="grid"><thead><tr><th>From (UTC)</th><th>Until (UTC)</th><th>Event</th><th>Detail</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : `<div class="empty">No maintenance or AOG events recorded.</div>`}
 </section>`;
 
-  return layout({ title: `${ac.registration} · e-AFL`, active: "afl", live: input.live, lastPoll: input.lastPoll, body, script: ACTION_SCRIPT });
+  return layout({ title: `${ac.registration} · e-AFL`, active: "afl", live: input.live, lastPoll: input.lastPoll, body, script: ACTION_SCRIPT + SECTION_SCRIPT });
 }

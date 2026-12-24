@@ -3,6 +3,7 @@
  * MEL/HIL extension report, repeat discrepancies, real-data model and fault catalogue.
  */
 import { ddmmyy, hilDue, longOpen, reg3, type Defect, type DefectModel, type Fault, type MelCat } from "./defects";
+import { ATA, fmtAta } from "./ata";
 import { esc, layout, tag, utc } from "./ui";
 
 export const catTag = (d: { cat: MelCat }) =>
@@ -144,13 +145,26 @@ export function renderDefectsPage(o: {
     : "";
   const types = m ? Object.entries(m.types).filter(([t]) => t !== "*").sort((a, b) => b[1].n - a[1].n) : [];
 
-  const catalogue = o.faults
-    .filter((f) => f.code !== "00-00")
-    .map(
-      (f) =>
-        `<tr><td class="mono">${esc(f.code)}</td><td class="mono">${esc(f.fic)}</td><td class="mono">${f.log}</td><td>${esc(f.title)}${f.etops ? ` ${tag("ETOPS", "hold")}` : ""}</td><td>${catTag(f)}</td><td class="n mono">${f.repairH} h</td><td class="dim">${f.maint ? `(M) ${esc(f.maint)}` : ""}${f.maint && f.ops ? "<br>" : ""}${f.ops ? `(O) ${esc(f.ops)}` : ""}</td></tr>`,
-    )
-    .join("");
+  const catalogue = ATA.map((c) => {
+    const items = o.faults.filter((f) => f.ata === c.ch && f.code !== "00-00");
+    const head = `<tr class="sub"><td colspan="7"><b class="mono">ATA ${fmtAta(c.ch)}</b> · <b>${esc(c.title)}</b> <span class="dim">· other write-ups: ${c.other.log}, ${c.other.cat === "NOGO" ? "NO-GO until inspected" : c.other.cat === "NAI" ? "NAI" : `MEL ${c.other.cat}`}</span></td></tr>`;
+    return (
+      head +
+      items
+        .map(
+          (f) =>
+            `<tr><td class="mono">${esc(f.code)}</td><td class="mono">${fmtAta(f.ata)}-${esc(f.fic.slice(2))}</td><td class="mono">${f.log}</td><td>${esc(f.title)}${f.etops ? ` ${tag("ETOPS", "hold")}` : ""}<div class="dim">${esc(c.sections[f.fic.slice(2)] ?? "")}</div></td><td>${catTag(f)}</td><td class="n mono">${f.repairH} h</td><td class="dim">${f.maint ? `(M) ${esc(f.maint)}` : ""}${f.maint && f.ops ? "<br>" : ""}${f.ops ? `(O) ${esc(f.ops)}` : ""}</td></tr>`,
+        )
+        .join("")
+    );
+  }).join("");
+  const ataRef = ATA.map(
+    (c) =>
+      `<details><summary><span class="mono">ATA ${fmtAta(c.ch)}</span> ${esc(c.title)}</summary><table class="grid"><tbody>${Object.entries(c.sections)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([k, v]) => `<tr><td class="mono" style="width:90px">${fmtAta(c.ch)}-${k}</td><td>${esc(v)}</td></tr>`)
+        .join("")}</tbody></table></details>`,
+  ).join("");
 
   const extRows = o.extended
     .map(
@@ -161,6 +175,7 @@ export function renderDefectsPage(o: {
 
   const body = `
 <style>.bar{height:6px;background:var(--line2)}.bar i{display:block;height:100%;background:var(--acc)}.msg{padding:10px 14px;background:var(--info-bg);color:var(--info);border:1px solid var(--line);margin-bottom:12px}
+details{border-bottom:1px solid var(--line2);padding:6px 0}details summary{cursor:pointer;font-weight:500}details .grid{margin:6px 0 4px}
 code{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--row);padding:1px 4px;border:1px solid var(--line2)}${RECORD_CSS}</style>
 <div class="crumbs">Fleet Technical Services / Technical records</div>
 <div class="head"><div><h1>Technical records: Hold Item List &amp; open defects</h1>
@@ -205,8 +220,12 @@ ${
 }
 </section>
 
-<section class="panel"><div class="ph"><h2>Fault catalogue</h2><span class="meta">MEL item · FIC · log book · category · simulated rectification time</span></div>
-<div class="scroll"><table class="grid"><thead><tr><th>MEL ref</th><th>FIC</th><th>Log</th><th>Fault</th><th>Category</th><th class="n">Repair time</th><th>Procedures</th></tr></thead><tbody>${catalogue}</tbody></table></div>
-</section>`;
+<section class="panel"><div class="ph"><h2>Fault catalogue by ATA chapter</h2><span class="meta">${o.faults.length - 1} faults · MEL ref · FIC (chapter-section) · log book · category · simulated rectification time</span></div>
+<div class="scroll"><table class="grid"><thead><tr><th>MEL ref</th><th>FIC</th><th>Log</th><th>Fault / section</th><th>Category</th><th class="n">Repair time</th><th>Procedures</th></tr></thead><tbody>${catalogue}</tbody></table></div>
+<div class="note">Any chapter and section can also be written up as "Other" (FIC chapter-section), assessed by the chapter default shown above.</div>
+</section>
+
+<section class="panel"><div class="ph"><h2>ATA 100 chapter reference</h2><span class="meta">${ATA.length} chapters · iSpec 2200 sections</span></div>
+<div style="padding:8px 14px" class="ata">${ataRef}</div></section>`;
   return layout({ title: "IJV technical records", active: "defects", live: o.live, lastPoll: o.lastPoll, body, script: ACTION_SCRIPT });
 }

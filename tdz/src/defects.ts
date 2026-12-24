@@ -13,6 +13,8 @@
  * (staff can close earlier). Real-world defect data can be imported to weight a fault generator.
  */
 
+import { ATA, ataChapter, ataSection, fmtAta } from "./ata";
+
 export type MelCat = "A" | "B" | "C" | "D" | "NAI" | "NOGO";
 export type LogBook = "AML" | "CML";
 
@@ -40,13 +42,8 @@ export interface Fault {
   keys: string[];
 }
 
-/** ATA 100 subjects as written in the AML "Subject" box. */
-export const ATA_SUBJECT: Record<number, string> = {
-  0: "GENERAL", 21: "AIR CONDITIONING", 23: "COMMUNICATIONS", 24: "ELECTRICAL POWER", 25: "EQUIPMENT / FURNISHINGS", 26: "FIRE PROTECTION",
-  27: "FLIGHT CONTROLS", 28: "FUEL", 29: "HYDRAULIC POWER", 30: "ICE AND RAIN PROTECTION", 31: "INSTRUMENTS", 32: "LANDING GEAR", 33: "LIGHTS",
-  34: "NAVIGATION", 35: "OXYGEN", 36: "PNEUMATIC", 38: "WATER / WASTE", 49: "AIRBORNE AUXILIARY POWER", 52: "DOORS", 56: "WINDOWS",
-  71: "POWER PLANT", 72: "ENGINE", 73: "ENGINE FUEL AND CONTROL",
-};
+/** ATA 100 subjects as written in the AML "Subject" box (full chapter list in ata.ts). */
+export const ATA_SUBJECT: Record<number, string> = Object.fromEntries([[0, "GENERAL"], ...ATA.map((c) => [c.ch, c.title])]);
 
 export const FAULTS: Fault[] = [
   { code: "21-01", ata: 21, fic: "2150", log: "AML", title: "Pack 1 inoperative", cat: "C", repairH: 24, etops: true, maint: "Pack valve closed and secured", ops: "Single-pack ops: max FL315, consider cabin temp.", fix: "REPLACED PACK FLOW CONTROL VALVE", keys: ["pack", "air cycle", "acm"] },
@@ -84,10 +81,108 @@ export const FAULTS: Fault[] = [
   { code: "71-01", ata: 71, fic: "7100", log: "AML", title: "Engine oil leak / high consumption", cat: "NOGO", repairH: 36, fix: "REPLACED ENGINE OIL SUPPLY LINE SEAL, LEAK CHECK SATISFACTORY", keys: ["oil", "engine leak", "nacelle", "cowl"] },
   { code: "72-01", ata: 72, fic: "7200", log: "AML", title: "Engine vibration high / bird strike inspection", cat: "NOGO", repairH: 48, fix: "BORESCOPE INSPECTION PERFORMED, FAN BLADES WITHIN LIMITS", keys: ["vibration", "bird", "fod", "blade", "fan blade", "compressor", "turbine", "engine"] },
   { code: "73-01", ata: 73, fic: "7321", log: "AML", title: "FADEC / engine control fault", cat: "NOGO", repairH: 24, fix: "REPLACED ENGINE ELECTRONIC CONTROL", keys: ["fadec", "eec", "fuel control", "fmu", "thrust"] },
+  // --- further chapters (ATA 100 / iSpec 2200) ---
+  { code: "05-01", ata: 5, fic: "0550", log: "AML", title: "Lightning strike reported", cat: "NOGO", repairH: 8, fix: "LIGHTNING STRIKE INSPECTION PERFORMED IAW AMM 05-51-24, NO DAMAGE FOUND", keys: ["lightning"] },
+  { code: "05-02", ata: 5, fic: "0550", log: "AML", title: "Bird strike reported", cat: "NOGO", repairH: 6, fix: "BIRD STRIKE INSPECTION PERFORMED IAW AMM 05-51-14, NO DAMAGE FOUND", keys: ["bird strike", "birdstrike"] },
+  { code: "21-04", ata: 21, fic: "2130", log: "AML", title: "Cabin pressure controller 1 fault", cat: "C", repairH: 12, etops: true, ops: "Use remaining controller; monitor cabin altitude.", fix: "REPLACED CABIN PRESSURE CONTROLLER 1", keys: ["pressur", "outflow", "cabin altitude", "cpc"] },
+  { code: "22-01", ata: 22, fic: "2210", log: "AML", title: "Autopilot 2 inoperative", cat: "C", repairH: 8, ops: "Autoland CAT III not available.", fix: "REPLACED FLIGHT CONTROL COMPUTER 2", keys: ["autopilot", "a/p", "fcc", "fmgc"] },
+  { code: "22-02", ata: 22, fic: "2230", log: "AML", title: "Autothrottle / autothrust inoperative", cat: "C", repairH: 8, ops: "Manual thrust; increased crew workload considered.", fix: "REPLACED AUTOTHROTTLE SERVO", keys: ["autothrottle", "autothrust", "a/thr", "a/t "] },
+  { code: "22-03", ata: 22, fic: "2220", log: "AML", title: "Yaw damper inoperative", cat: "C", repairH: 8, ops: "Max FL and speed per MEL (O) procedure.", fix: "REPLACED YAW DAMPER ACTUATOR", keys: ["yaw damper"] },
+  { code: "23-03", ata: 23, fic: "2310", log: "AML", title: "HF 1 inoperative", cat: "C", repairH: 6, ops: "Not for routes requiring two HF.", fix: "REPLACED HF 1 ANTENNA COUPLER", keys: ["hf ", "high frequency"] },
+  { code: "23-04", ata: 23, fic: "2320", log: "AML", title: "SELCAL inoperative", cat: "C", repairH: 4, ops: "Maintain continuous listening watch.", fix: "REPLACED SELCAL DECODER", keys: ["selcal"] },
+  { code: "23-05", ata: 23, fic: "2370", log: "AML", title: "Cockpit voice recorder fault", cat: "NOGO", repairH: 6, fix: "REPLACED COCKPIT VOICE RECORDER", keys: ["cvr", "voice recorder"] },
+  { code: "23-06", ata: 23, fic: "2360", log: "AML", title: "Static discharger missing", cat: "C", repairH: 2, fix: "INSTALLED NEW STATIC DISCHARGER", keys: ["static wick", "discharger"] },
+  { code: "24-02", ata: 24, fic: "2430", log: "AML", title: "Battery charger fault", cat: "C", repairH: 6, fix: "REPLACED BATTERY CHARGER", keys: ["battery", "charger", "tru", "transformer rectifier"] },
+  { code: "24-03", ata: 24, fic: "2440", log: "AML", title: "External power receptacle fault", cat: "D", repairH: 4, ops: "Use APU for ground power.", fix: "REPLACED EXTERNAL POWER RECEPTACLE", keys: ["external power", "ground power", "gpu receptacle"] },
+  { code: "25-04", ata: 25, fic: "2510", log: "AML", title: "Flight crew seat adjustment inoperative", cat: "C", repairH: 6, fix: "REPAIRED CREW SEAT ADJUSTMENT MECHANISM", keys: ["crew seat", "pilot seat", "captain seat", "fo seat"] },
+  { code: "25-05", ata: 25, fic: "2560", log: "AML", title: "Emergency equipment missing / expired (life vest, torch)", cat: "C", repairH: 2, ops: "Seats without life vest blocked.", fix: "REPLACED EMERGENCY EQUIPMENT, CHECKED SERVICEABLE", keys: ["life vest", "lifevest", "torch", "flashlight", "megaphone", "first aid", "emergency equipment", "elt", "fire extinguisher"] },
+  { code: "25-06", ata: 25, fic: "2550", log: "AML", title: "Cargo compartment lining damaged", cat: "C", repairH: 6, ops: "Affected cargo compartment not used.", fix: "REPAIRED CARGO LINER PANEL", keys: ["cargo liner", "lining", "cargo panel"] },
+  { code: "25-07", ata: 25, fic: "2540", log: "CML", title: "Lavatory mirror / fitting damaged", cat: "NAI", repairH: 4, fix: "REPLACED LAVATORY FITTING", keys: ["mirror", "soap", "lavatory door", "tissue"] },
+  { code: "25-08", ata: 25, fic: "2520", log: "CML", title: "Overhead bin latch broken", cat: "NAI", repairH: 3, ops: "Bin placarded, not used.", fix: "REPLACED OVERHEAD BIN LATCH", keys: ["bin", "stowage", "overhead"] },
+  { code: "26-02", ata: 26, fic: "2610", log: "AML", title: "Engine fire detection loop fault", cat: "NOGO", repairH: 8, fix: "REPLACED ENGINE FIRE DETECTION LOOP", keys: ["fire loop", "fire detection", "fire warning"] },
+  { code: "26-03", ata: 26, fic: "2615", log: "AML", title: "Lavatory smoke detector inoperative", cat: "NOGO", repairH: 4, fix: "REPLACED LAVATORY SMOKE DETECTOR", keys: ["lavatory smoke", "lav smoke"] },
+  { code: "27-02", ata: 27, fic: "2740", log: "AML", title: "Stabilizer trim fault", cat: "NOGO", repairH: 24, fix: "REPLACED STABILIZER TRIM MOTOR", keys: ["stab trim", "stabilizer trim", "pitch trim"] },
+  { code: "27-03", ata: 27, fic: "2760", log: "AML", title: "Speed brake / spoiler fault", cat: "C", repairH: 12, ops: "Spoiler panel deactivated and stowed; landing distance increased.", fix: "REPLACED SPOILER ACTUATOR", keys: ["speed brake", "speedbrake", "ground spoiler"] },
+  { code: "27-04", ata: 27, fic: "2780", log: "AML", title: "Slat asymmetry / fault", cat: "NOGO", repairH: 36, fix: "REPLACED SLAT POSITION SENSOR", keys: ["slat"] },
+  { code: "28-02", ata: 28, fic: "2840", log: "AML", title: "Fuel quantity indication inoperative (one tank)", cat: "C", repairH: 12, maint: "Fuel quantity verified by dipstick / MLI", ops: "Verify fuel quantity by measuring stick before each departure.", fix: "REPLACED FUEL QUANTITY PROBE", keys: ["fuel quantity", "fqi", "fuel indication"] },
+  { code: "28-03", ata: 28, fic: "2820", log: "AML", title: "Fuel crossfeed valve inoperative", cat: "C", repairH: 12, etops: true, maint: "Valve secured closed", fix: "REPLACED CROSSFEED VALVE ACTUATOR", keys: ["crossfeed", "cross feed"] },
+  { code: "29-02", ata: 29, fic: "2920", log: "AML", title: "PTU / standby hydraulic pump fault", cat: "C", repairH: 12, etops: true, fix: "REPLACED POWER TRANSFER UNIT", keys: ["ptu", "standby pump", "rat", "electric pump"] },
+  { code: "29-03", ata: 29, fic: "2930", log: "AML", title: "Hydraulic quantity indication inoperative", cat: "C", repairH: 6, maint: "Quantity verified at reservoir sight gauge", fix: "REPLACED HYDRAULIC QUANTITY INDICATOR", keys: ["hyd quantity", "hydraulic quantity", "hyd qty"] },
+  { code: "30-02", ata: 30, fic: "3040", log: "AML", title: "Windshield heat inoperative", cat: "C", repairH: 8, ops: "No dispatch into known icing; FL limits per MEL.", fix: "REPLACED WINDOW HEAT CONTROLLER", keys: ["window heat", "windshield heat"] },
+  { code: "30-03", ata: 30, fic: "3030", log: "AML", title: "Pitot probe heat inoperative", cat: "C", repairH: 6, ops: "No dispatch into known or forecast icing.", fix: "REPLACED PITOT PROBE HEATER", keys: ["probe heat", "pitot heat"] },
+  { code: "30-04", ata: 30, fic: "3020", log: "AML", title: "Engine intake anti-ice valve fault", cat: "C", repairH: 8, maint: "Valve locked open", ops: "Thrust/fuel penalty with valve locked open.", fix: "REPLACED NACELLE ANTI-ICE VALVE", keys: ["nacelle anti", "engine anti", "cowl anti"] },
+  { code: "31-02", ata: 31, fic: "3130", log: "AML", title: "Flight data recorder fault", cat: "NOGO", repairH: 6, fix: "REPLACED FLIGHT DATA RECORDER", keys: ["fdr", "flight data recorder", "dfdr"] },
+  { code: "31-03", ata: 31, fic: "3160", log: "AML", title: "Display unit flickering", cat: "C", repairH: 6, fix: "REPLACED DISPLAY UNIT", keys: ["display", "flicker", "du ", "pfd", "nd ", "ecam", "eicas"] },
+  { code: "31-04", ata: 31, fic: "3150", log: "AML", title: "Master caution / warning light inoperative", cat: "C", repairH: 3, fix: "REPLACED MASTER CAUTION LAMP", keys: ["master caution", "master warning"] },
+  { code: "32-04", ata: 32, fic: "3240", log: "AML", title: "Brake temperature indication inoperative", cat: "C", repairH: 6, maint: "Brake temperature checked manually", ops: "Observe brake cooling times.", fix: "REPLACED BRAKE TEMPERATURE SENSOR", keys: ["brake temp"] },
+  { code: "32-05", ata: 32, fic: "3260", log: "AML", title: "Landing gear position indication fault", cat: "NOGO", repairH: 8, fix: "REPLACED GEAR PROXIMITY SENSOR", keys: ["gear indication", "gear position", "gear unsafe", "three green"] },
+  { code: "32-06", ata: 32, fic: "3210", log: "AML", title: "Main gear shock strut low / leaking", cat: "NOGO", repairH: 6, fix: "SERVICED MLG SHOCK STRUT NITROGEN AND OIL", keys: ["shock strut", "strut", "oleo"] },
+  { code: "33-05", ata: 33, fic: "3350", log: "AML", title: "Emergency escape path lighting inoperative", cat: "NOGO", repairH: 4, fix: "REPLACED EMERGENCY LIGHT POWER SUPPLY", keys: ["escape path", "floor path", "emergency light"] },
+  { code: "33-06", ata: 33, fic: "3340", log: "AML", title: "Anti-collision / strobe light inoperative", cat: "C", repairH: 3, ops: "Night ops per MEL (O) procedure.", fix: "REPLACED STROBE LIGHT POWER SUPPLY", keys: ["strobe", "anti-collision", "anticollision", "beacon"] },
+  { code: "33-07", ata: 33, fic: "3310", log: "AML", title: "Cockpit dome / panel lighting inoperative", cat: "D", repairH: 3, fix: "REPLACED PANEL LIGHTING DIMMER", keys: ["dome light", "panel light", "flood light", "integral light"] },
+  { code: "34-04", ata: 34, fic: "3440", log: "AML", title: "TCAS inoperative", cat: "C", repairH: 8, ops: "Not for airspace requiring TCAS II.", fix: "REPLACED TCAS COMPUTER", keys: ["tcas"] },
+  { code: "34-05", ata: 34, fic: "3440", log: "AML", title: "EGPWS inoperative", cat: "C", repairH: 8, fix: "REPLACED EGPWS COMPUTER", keys: ["egpws", "gpws", "terrain"] },
+  { code: "34-06", ata: 34, fic: "3430", log: "AML", title: "ILS receiver 1 inoperative", cat: "C", repairH: 6, ops: "CAT II / III not available.", fix: "REPLACED ILS RECEIVER 1", keys: ["ils", "localizer", "glide slope", "glideslope", "mmr"] },
+  { code: "34-07", ata: 34, fic: "3450", log: "AML", title: "DME 2 inoperative", cat: "C", repairH: 6, fix: "REPLACED DME INTERROGATOR 2", keys: ["dme"] },
+  { code: "34-08", ata: 34, fic: "3460", log: "AML", title: "FMC / MCDU fault", cat: "C", repairH: 8, etops: true, fix: "REPLACED MCDU", keys: ["fmc", "mcdu", "cdu", "fms"] },
+  { code: "34-09", ata: 34, fic: "3410", log: "AML", title: "Air data computer / airspeed disagree", cat: "NOGO", repairH: 12, fix: "REPLACED PITOT PROBE AND FLUSHED PITOT LINES, LEAK CHECK SATISFACTORY", keys: ["airspeed disagree", "ias disagree", "unreliable airspeed", "adc", "air data"] },
+  { code: "35-02", ata: 35, fic: "3520", log: "AML", title: "Passenger oxygen mask door open / deployed", cat: "C", repairH: 3, ops: "Affected seat row blocked.", fix: "RESTOWED PASSENGER OXYGEN MASKS, DOOR LATCHED", keys: ["oxygen mask", "mask door", "pso"] },
+  { code: "35-03", ata: 35, fic: "3530", log: "AML", title: "Portable oxygen bottle low pressure", cat: "C", repairH: 2, fix: "REPLACED PORTABLE OXYGEN BOTTLE", keys: ["portable oxygen", "po2"] },
+  { code: "36-02", ata: 36, fic: "3610", log: "AML", title: "Bleed duct leak / overheat", cat: "NOGO", repairH: 18, fix: "REPLACED BLEED DUCT CLAMP AND SEAL, LEAK CHECK SATISFACTORY", keys: ["duct leak", "bleed leak", "overheat"] },
+  { code: "38-03", ata: 38, fic: "3830", log: "CML", title: "Waste tank full indication / vacuum generator fault", cat: "C", repairH: 8, ops: "Lavatories limited per MEL.", fix: "REPLACED VACUUM GENERATOR", keys: ["waste tank", "vacuum generator"] },
+  { code: "44-01", ata: 44, fic: "4420", log: "CML", title: "In-flight entertainment system inoperative", cat: "NAI", repairH: 6, fix: "RESET AND REPLACED IFE HEAD-END SERVER", keys: ["ife system", "in-flight entertainment", "seat monitor", "avod"] },
+  { code: "44-02", ata: 44, fic: "4430", log: "CML", title: "Cabin Wi-Fi inoperative", cat: "NAI", repairH: 4, fix: "REPLACED CABIN WIRELESS ACCESS POINT", keys: ["wifi", "wi-fi", "wireless"] },
+  { code: "46-01", ata: 46, fic: "4620", log: "AML", title: "EFB mount / power fault", cat: "C", repairH: 4, ops: "Use portable EFB on internal battery / paper backup.", fix: "REPLACED EFB POWER MODULE", keys: ["efb", "electronic flight bag", "tablet"] },
+  { code: "47-01", ata: 47, fic: "4710", log: "AML", title: "Nitrogen generation system inoperative", cat: "C", repairH: 12, fix: "REPLACED AIR SEPARATION MODULE", keys: ["nitrogen", "inert", "ngs", "fuel tank inerting"] },
+  { code: "49-02", ata: 49, fic: "4950", log: "AML", title: "APU bleed air inoperative", cat: "C", repairH: 12, etops: true, ops: "Engine start with ground air (ASU); packs from engine bleed.", fix: "REPLACED APU BLEED VALVE", keys: ["apu bleed"] },
+  { code: "49-03", ata: 49, fic: "4990", log: "AML", title: "APU oil low / leak", cat: "C", repairH: 8, etops: true, maint: "APU deactivated", fix: "REPLACED APU OIL SEAL, REPLENISHED OIL", keys: ["apu oil"] },
+  { code: "52-02", ata: 52, fic: "5230", log: "AML", title: "Cargo door seal damaged", cat: "NOGO", repairH: 8, fix: "REPLACED CARGO DOOR SEAL", keys: ["cargo door", "door seal"] },
+  { code: "52-03", ata: 52, fic: "5270", log: "AML", title: "Door warning indication fault", cat: "C", repairH: 4, maint: "Door verified closed and locked visually", fix: "REPLACED DOOR PROXIMITY SENSOR", keys: ["door warning", "door indication", "door light"] },
+  { code: "53-01", ata: 53, fic: "5310", log: "AML", title: "Fuselage dent / damage (ground handling)", cat: "NOGO", repairH: 24, fix: "DAMAGE ASSESSED WITHIN SRM LIMITS, DAMAGE CHART UPDATED", keys: ["dent", "fuselage damage", "hit by", "ground equipment", "catering truck"] },
+  { code: "55-01", ata: 55, fic: "5540", log: "AML", title: "Rudder / elevator surface damage", cat: "NOGO", repairH: 24, fix: "DAMAGE ASSESSED WITHIN SRM LIMITS", keys: ["rudder damage", "elevator damage"] },
+  { code: "57-01", ata: 57, fic: "5730", log: "AML", title: "Winglet / wing tip damage", cat: "NOGO", repairH: 24, fix: "WINGLET DAMAGE ASSESSED, TEMPORARY REPAIR IAW SRM", keys: ["winglet", "wing tip", "wingtip", "sharklet"] },
+  { code: "57-02", ata: 57, fic: "5740", log: "AML", title: "Leading edge erosion / missing seal (CDL)", cat: "C", repairH: 6, ops: "CDL performance penalty applied.", fix: "REPLACED LEADING EDGE SEAL", keys: ["leading edge", "erosion", "cdl", "missing panel"] },
+  { code: "61-01", ata: 61, fic: "6120", log: "AML", title: "Propeller de-ice / control fault (turboprop)", cat: "NOGO", repairH: 12, fix: "REPLACED PROPELLER ELECTRONIC CONTROL", keys: ["propeller", "prop ", "pec", "feather"] },
+  { code: "71-02", ata: 71, fic: "7110", log: "AML", title: "Engine cowling latch damaged", cat: "NOGO", repairH: 4, fix: "REPLACED FAN COWL LATCH", keys: ["cowl latch", "fan cowl", "latch"] },
+  { code: "73-02", ata: 73, fic: "7330", log: "AML", title: "Fuel flow indication inoperative", cat: "C", repairH: 6, fix: "REPLACED FUEL FLOW TRANSMITTER", keys: ["fuel flow"] },
+  { code: "74-01", ata: 74, fic: "7420", log: "AML", title: "Igniter / ignition channel fault", cat: "C", repairH: 6, ops: "Continuous ignition not available on affected channel.", fix: "REPLACED IGNITER PLUG", keys: ["igniter", "ignition", "ignitor"] },
+  { code: "75-01", ata: 75, fic: "7530", log: "AML", title: "Engine bleed / VSV control fault", cat: "C", repairH: 12, fix: "REPLACED VARIABLE BLEED VALVE ACTUATOR", keys: ["vsv", "vbv", "compressor control", "stall"] },
+  { code: "77-01", ata: 77, fic: "7720", log: "AML", title: "EGT indication inoperative", cat: "NOGO", repairH: 6, fix: "REPLACED EGT THERMOCOUPLE HARNESS", keys: ["egt", "itt", "exhaust temperature"] },
+  { code: "77-02", ata: 77, fic: "7730", log: "AML", title: "Engine vibration monitoring inoperative", cat: "C", repairH: 6, fix: "REPLACED ENGINE VIBRATION MONITORING UNIT", keys: ["vibration monitor", "evm", "avm"] },
+  { code: "78-01", ata: 78, fic: "7830", log: "AML", title: "Thrust reverser inoperative (deactivated)", cat: "C", repairH: 24, maint: "Thrust reverser deactivated and locked IAW MEL (M) procedure", ops: "Landing distance per MEL; no reverse thrust on affected engine.", fix: "REPLACED THRUST REVERSER HYDRAULIC CONTROL UNIT, REVERSER REACTIVATED", keys: ["reverser", "thrust reverse", "t/r"] },
+  { code: "79-01", ata: 79, fic: "7930", log: "AML", title: "Engine oil pressure indication fault", cat: "NOGO", repairH: 6, fix: "REPLACED OIL PRESSURE TRANSMITTER", keys: ["oil pressure", "oil press"] },
+  { code: "79-02", ata: 79, fic: "7910", log: "AML", title: "Engine oil consumption high (repeated uplift)", cat: "NOGO", repairH: 12, fix: "OIL CONSUMPTION CHECK PERFORMED, LEAK RECTIFIED", keys: ["oil consumption", "oil uplift"] },
+  { code: "80-01", ata: 80, fic: "8010", log: "AML", title: "Engine start valve inoperative", cat: "C", repairH: 8, maint: "Start valve manually operated IAW MEL (M) procedure", ops: "Manual start valve operation by ground engineer.", fix: "REPLACED ENGINE STARTER VALVE", keys: ["start valve", "starter valve", "starter"] },
   { code: "00-00", ata: 0, fic: "0000", log: "AML", title: "Other (describe)", cat: "C", repairH: 24, fix: "TROUBLESHOOTING PERFORMED, FAULT RECTIFIED", keys: [] },
 ];
 
-export const faultByCode = (code: string) => FAULTS.find((f) => f.code === code);
+/**
+ * "Other" write-up for any ATA chapter/section: code "O-21-50" (chapter 21, section 50). Assessment by the chapter
+ * default (e.g. cabin chapters NAI in the CML, structures and engines NO-GO until inspected).
+ */
+export function otherFault(chapter: number, section = "00"): Fault | undefined {
+  const c = ataChapter(chapter);
+  if (!c) return undefined;
+  const sec = c.sections[section] ? section : "00";
+  const secTitle = c.sections[sec]!;
+  return {
+    code: `O-${fmtAta(chapter)}-${sec}`,
+    ata: chapter,
+    fic: `${fmtAta(chapter)}${sec}`,
+    log: c.other.log,
+    title: `${c.title.charAt(0) + c.title.slice(1).toLowerCase()}${sec !== "00" ? `: ${secTitle}` : ""} (other)`,
+    cat: c.other.cat,
+    repairH: c.other.cat === "NOGO" ? 24 : 12,
+    fix: "TROUBLESHOOTING PERFORMED IAW TSM, FAULT RECTIFIED",
+    keys: [],
+  };
+}
+
+export function faultByCode(code: string): Fault | undefined {
+  const m = code.match(/^O-(\d{2})-(\d{2})$/);
+  if (m) return otherFault(Number(m[1]), m[2]);
+  return FAULTS.find((f) => f.code === code);
+}
 
 export type DefectStatus = "open" | "hil" | "closed";
 
@@ -398,17 +493,30 @@ export function parseCsv(text: string): string[][] {
 
 const pickCol = (header: string[], names: string[]) => header.findIndex((h) => names.includes(h.trim().toLowerCase().replace(/[\s-]+/g, "_")));
 
-/** Map one real report (ATA / JASC code + free text) to a catalogue fault. */
+/** Keyword at the start of a word ("light" must not match "flight"). */
+const wordHit = (text: string, k: string) => new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`).test(text);
+
+/** Map one real report (ATA chapter, 4-digit FIC / JASC code, free text) to a catalogue fault. */
 export function matchFault(ataRaw: string, text: string): Fault | undefined {
-  const digits = (ataRaw.match(/\d+/)?.[0] ?? "").padStart(2, "0");
-  const ata = digits ? Number(digits.length >= 4 ? digits.slice(0, 2) : digits.slice(0, 2)) : NaN;
+  const digits = ataRaw.match(/\d+/)?.[0] ?? "";
+  const ata = digits ? Number(digits.padStart(2, "0").slice(0, 2)) : NaN;
+  const fic = digits.length >= 4 ? digits.slice(0, 4) : "";
   const t = ` ${text.toLowerCase()} `;
-  const inChapter = FAULTS.filter((f) => f.ata === ata);
-  const pool = inChapter.length ? inChapter : FAULTS;
-  let best: Fault | undefined;
-  let bestLen = 0;
-  for (const f of pool) for (const k of f.keys) if (t.includes(k) && k.length > bestLen) (best = f), (bestLen = k.length);
-  return best ?? inChapter[0];
+  const hit = (pool: Fault[]) => {
+    let best: Fault | undefined;
+    let len = 0;
+    for (const f of pool) for (const k of f.keys) if (k.length > len && wordHit(t, k)) (best = f), (len = k.length);
+    return best;
+  };
+  const inSection = fic ? FAULTS.filter((f) => f.fic === fic) : [];
+  const inChapter = Number.isFinite(ata) ? FAULTS.filter((f) => f.ata === ata) : [];
+  return (
+    hit(inSection) ??
+    hit(inChapter) ??
+    (Number.isFinite(ata) ? undefined : hit(FAULTS)) ??
+    inSection[0] ??
+    (Number.isFinite(ata) && ataChapter(ata) ? otherFault(ata, fic ? fic.slice(2) : "00") : inChapter[0])
+  );
 }
 
 const normType = (s: string) => {

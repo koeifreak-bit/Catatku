@@ -34,3 +34,56 @@ it("builds the serviceability telex: per-type counts, saving list, maintenance a
   expect(t).toContain("24(1200Z)-26(1200Z)DEC               GFA A-CHECK");
   expect(t.endsWith("PSE ADJST ACDLY")).toBe(true);
 });
+
+import { entryState, parsePeriod, parseTelex } from "../src/telex";
+
+const SAMPLE = `2B88FC RCVD 23DEC26 1357Z
+CGKMOGA JKTCNGA
+.CGKMLGA 231357
+JKTML/TX/228/2026
+SUBJ AIRCRAFT SERVICEABILITY PERIOD 24DEC26-06JAN27
+             B773 A333  B738
+THU/24DEC     5     8    46
+______________________________
+PSE DO SAVING FLIGHT HRS/CYCLE FOR A/C BELOW:
+1. PK-GUE PSE UTIL MAX 6FH/DAY PLAN HANGAR IN 04 JAN 2027
+______________________________
+1. B773       DUAL CLASS FLEET
+              21(NOON)SEP25-31JAN27                GII AD LONGERONG MOD + L/G CHANGE + SHORTAGE ENG | CGK
+              31(NOON)DEC-01(NOOC)JAN27            GIC A CHECK | CGK
+2. A333       CEO
+              17NOV26-20JAN27                      GPV C CHECK + 12Y INSPECTION | CGK
+              GROUNDED
+              GPR GROUNDED - PREPARATION EARLY TERMINATION | CGK
+3. A330       ALL ECONOMY FLEET
+              NIL MTC D/T NOOPS
+              GROUNDED
+              GPA GPC - DUE MAINTENANCE + SHORTAGE ENGINE | CGK
+4. A332       13OCT25-30DEC26                      GPM C01 CHECK + ENG CHANGE | CGK
+5. B738       04-31JAN27                           GUE C05 CHECK + 12Y INSP + ADD JOB | CGK
+PSE ADJST ACDLY`;
+
+it("reads telex periods in Jakarta local time", () => {
+  const issued = new Date("2026-12-23T13:57:00Z");
+  expect(parsePeriod("24(NOON)-25(NOON)DEC", issued)).toEqual({ from: new Date("2026-12-24T05:00:00Z"), until: new Date("2026-12-25T05:00:00Z") });
+  expect(parsePeriod("31(NOON)DEC-01(NOOC)JAN27", issued)).toEqual({ from: new Date("2026-12-31T05:00:00Z"), until: new Date("2027-01-01T05:00:00Z") });
+  expect(parsePeriod("02APR-24JAN27", issued)!.from).toEqual(new Date("2026-04-01T17:00:00Z"));
+  expect(parsePeriod("04-31JAN27", issued)).toEqual({ from: new Date("2027-01-03T17:00:00Z"), until: new Date("2027-01-31T17:00:00Z") });
+  expect(parsePeriod("rubbish", issued)).toBeNull();
+});
+
+it("imports a real MCC serviceability telex", () => {
+  const p = parseTelex(SAMPLE);
+  expect(p.issued).toBe("2026-12-23T13:57:00.000Z");
+  expect(p.ref).toBe("JKTML/TX/228/2026");
+  expect(p.saving).toEqual(["PK-GUE PSE UTIL MAX 6FH/DAY PLAN HANGAR IN 04 JAN 2027"]);
+  expect(p.skipped).toEqual([]);
+  expect(p.entries.map((e) => [e.type, e.reg3, e.grounded, e.station])).toEqual([
+    ["B773", "GII", false, "CGK"], ["B773", "GIC", false, "CGK"], ["A333", "GPV", false, "CGK"], ["A333", "GPR", true, "CGK"],
+    ["A330", "GPA", true, "CGK"], ["A330", "GPC", true, "CGK"], ["A332", "GPM", false, "CGK"], ["B738", "GUE", false, "CGK"],
+  ]);
+  expect(p.entries[2]).toMatchObject({ reason: "C CHECK + 12Y INSPECTION", from: "2026-11-16T17:00:00.000Z", until: "2027-01-20T17:00:00.000Z" });
+  expect(p.entries[3]!.reason).toBe("PREPARATION EARLY TERMINATION");
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  expect(p.entries.map((e) => entryState(e, now))).toEqual(["active", "scheduled", "active", "active", "active", "active", "active", "scheduled"]);
+});
