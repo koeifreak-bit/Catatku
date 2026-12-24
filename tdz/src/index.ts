@@ -5,7 +5,7 @@ import { inMaintenance, loadState, onPirep, releaseDue, type MxEvent } from "./m
 import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
 import { buildRows, renderPage } from "./status-page";
 import { renderAfl, buildAfl } from "./afl";
-import { addDefect, buildModel, closeDefects, faultByCode, FAULTS, loadDefects, openIndex, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
+import { addDefect, buildModel, closeDefects, extendHil, faultByCode, FAULTS, hilDue, loadDefects, openIndex, overdue, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
 import { renderDefectsPage } from "./defects-page";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
@@ -144,6 +144,20 @@ async function cachedMap(env: Env, key: string, load: () => Promise<Record<strin
   }
 }
 
+/** Airport id → ICAO, plus "i:<id>" → IATA (station codes in the AML). */
+const airportMap = (env: Env, client: VamsysApi, mayRefresh = true, onLoad?: () => void) =>
+  cachedMap(
+    env,
+    "map:airports:v2",
+    async () => {
+      onLoad?.();
+      return Object.fromEntries(
+        (await client.listAirports()).flatMap((a) => [[String(a.id), a.icao ?? a.iata ?? String(a.id)], [`i:${a.id}`, a.iata ?? a.icao ?? ""]]),
+      );
+    },
+    mayRefresh,
+  );
+
 /** Pilot id → name, plus "u:<USERNAME>" → name (to check the pilot ID on the defect form). */
 const pilotMap = (env: Env, client: VamsysApi, mayRefresh = true) =>
   cachedMap(
@@ -179,10 +193,7 @@ async function aflInput(env: Env, reg: string) {
     loadDefects(env.TDZ_KV, ac.id),
   ]);
   let refreshed = false;
-  const airports = await cachedMap(env, "map:airports", async () => {
-    refreshed = true;
-    return Object.fromEntries((await client.listAirports()).map((a) => [String(a.id), a.icao ?? a.iata ?? String(a.id)]));
-  });
+  const airports = await airportMap(env, client, true, () => (refreshed = true));
   const pilots = await pilotMap(env, client, !refreshed);
   const results = new Map<number, Result>();
   await Promise.all(
@@ -201,7 +212,7 @@ async function aflInput(env: Env, reg: string) {
 
 interface DiscordUser { id: string; username: string; global_name?: string | null }
 
-const MEL_TAG = "[MEL]";
+const MEL_TAG = "[HIL]";
 const withMelTag = (remarks: string | null, line: string | null) => {
   const kept = (remarks ?? "").split("\n").filter((l) => !l.startsWith(MEL_TAG));
   if (line) kept.push(`${MEL_TAG} ${line}`);
@@ -209,11 +220,11 @@ const withMelTag = (remarks: string | null, line: string | null) => {
 };
 
 /** Keep the open/deferred items in the aircraft's vAMSYS internal remarks (dispatch sees them). */
-async function syncMelRemarks(env: Env, client: VamsysApi, ac: { id: number; fleetId: number }, open: Defect[]) {
+async function syncMelRemarks(env: Env, client: VamsysApi, ac: { id: number; fleetId: number; fleetCode?: string }, open: Defect[]) {
   if (isAogDryRun(env)) return;
   try {
     const cur = await client.getAircraft(ac.fleetId, ac.id);
-    const next = withMelTag(cur.internal_remarks, remarksLine(open));
+    const next = withMelTag(cur.internal_remarks, remarksLine(open, ac.fleetCode));
     if (next !== cur.internal_remarks) await client.updateAircraft(ac.fleetId, ac.id, { internal_remarks: next });
   } catch (e) {
     console.log(JSON.stringify({ melRemarksError: String(e), aircraftId: ac.id }));
@@ -228,18 +239,40 @@ async function postDefectEvents(env: Env, events: FleetEvent[]) {
   }
 }
 
+/** One-line summary of a write-up as it is entered in the log (for Discord). */
+export function slipSummary(d: Defect) {
+  const due = hilDue(d);
+  const status =
+    d.cat === "NOGO"
+      ? "**NO-GO**: aircraft AOG until rectified"
+      : `Transferred to **HIL ${d.hil?.no}**, ${d.cat === "NAI" ? "non-airworthiness item" : `MEL ${d.code} Cat ${d.cat}`}${due ? `, due ${due.slice(0, 10)}` : ""}${d.ops ? `\n(O) ${d.ops}` : ""}`;
+  return `**${d.log} ${d.seq}** · ${d.subject} · FIC ${d.fic}\n\`${d.complaint.slice(0, 200)}\`\n${status}${d.repeat ? `\n⚠️ ${d.repeat}` : ""}`;
+}
+
 const defectEvent = (d: Defect, kind: "defect" | "defect-closed"): FleetEvent => ({
   kind,
   registration: d.registration,
-  reason: kind === "defect"
-    ? `**${d.ref}** · ATA ${String(d.ata).padStart(2, "0")} · ${d.title}${d.description ? `\n> ${d.description.slice(0, 200)}` : ""}\n${d.cat === "NOGO" ? "**NO-GO**: aircraft AOG until rectified" : `Deferred **MEL ${d.code} Cat ${d.cat}**, rectify by ${d.deadline?.slice(0, 10)}${d.ops ? `\n(O) ${d.ops}` : ""}`}\nReported by ${d.reportedBy.name}${d.flight ? ` · ${d.flight}` : ""}`
-    : `**${d.ref}** · ${d.title}\n${d.action ?? ""} ${d.crs ? `(${d.crs})` : ""}`,
+  reason:
+    kind === "defect"
+      ? `${slipSummary(d)}\nSign: ${d.reportedBy.name}${d.flight ? ` · ${d.flight}` : ""}${d.station ? ` · ${d.station}` : ""}`
+      : `**${d.log} ${d.seq}** · ${d.title}\n\`${d.rectification ?? ""}\`\nAuth ${d.auth ?? ""}`,
   until: kind === "defect" ? d.repairDue : undefined,
 });
 
 /** Raise a defect: record it, NO-GO → incident AOG until the repair is done, GO → MEL remark. */
-async function raiseDefect(env: Env, client: VamsysApi, ac: TrackedAircraft, fault: Fault, input: { description?: string; reportedBy: Defect["reportedBy"]; flight?: string | null }) {
-  const { defect, open } = await addDefect(env.TDZ_KV, fault, ac, input);
+async function raiseDefect(env: Env, client: VamsysApi, ac: TrackedAircraft, fault: Fault, input: { description?: string; reportedBy: Defect["reportedBy"]; flight?: string | null; station?: string | null }) {
+  // Station of the write-up: arrival airport of the aircraft's last PIREP (IATA, as in the AML).
+  let station = input.station ?? null;
+  if (!station) {
+    try {
+      const last = (await client.listPirepsByAircraft(ac.id, 1))[0];
+      const map = await airportMap(env, client, false);
+      if (last?.arrival_airport_id) station = map[`i:${last.arrival_airport_id}`] || map[String(last.arrival_airport_id)] || null;
+    } catch (e) {
+      console.log(JSON.stringify({ stationLookupError: String(e) }));
+    }
+  }
+  const { defect, open } = await addDefect(env.TDZ_KV, fault, ac, { ...input, station });
   if (fault.cat === "NOGO") {
     const list = await trackedAircraft(env, client, false);
     const res = await park(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], {
@@ -257,6 +290,26 @@ async function raiseDefect(env: Env, client: VamsysApi, ac: TrackedAircraft, fau
 
 /** Automatic CRS for every defect whose simulated repair time is over (or one defect closed by staff). */
 async function defectCycle(env: Env, client: VamsysApi, ref?: string) {
+  // THM I-6 h: a Hold Item past its (extended) repair interval grounds the aircraft until the item is closed.
+  if (!ref) {
+    const late = overdue(await openIndex(env.TDZ_KV));
+    if (late.length) {
+      const list = await trackedAircraft(env, client, false);
+      const st = await aogState(env.TDZ_KV);
+      for (const [r, v] of late) {
+        const ac = list.find((a) => a.id === v.aircraftId);
+        if (!ac || st.aog[String(ac.id)]) continue;
+        const res = await park(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], {
+          dryRun: isAogDryRun(env),
+          note: `Auto AOG: HIL overdue ${r}`,
+          until: new Date(Math.max(Date.parse(v.repairDue), Date.now() + 3600_000)),
+          inMaintenance: (id) => inMaintenance(env.TDZ_KV, id),
+        });
+        await rememberAog(env, res.events);
+        await notifyDiscord(env, [], res.events);
+      }
+    }
+  }
   const done = await closeDefects(env.TDZ_KV, { ref });
   if (!done.length) return [];
   const list = await trackedAircraft(env, client, false);
@@ -264,8 +317,8 @@ async function defectCycle(env: Env, client: VamsysApi, ref?: string) {
     const ac = list.find((a) => a.id === d.aircraftId);
     if (!ac) continue;
     await syncMelRemarks(env, client, ac, d.open);
-    // Staff closed a NO-GO item early: lift its incident AOG too.
-    if (ref && d.closed.some((x) => x.cat === "NOGO")) {
+    // Item closed (staff, early): lift the AOG it caused (NO-GO or overdue HIL). Timed AOGs release themselves.
+    if (ref) {
       const st = await aogState(env.TDZ_KV);
       if (st.aog[String(ac.id)]?.note?.includes(ref)) {
         const r = await unpark(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], { dryRun: isAogDryRun(env), inMaintenance: (id) => inMaintenance(env.TDZ_KV, id) });
@@ -512,6 +565,14 @@ export default {
       return json({ closed: closed.map((d) => d.ref) });
     }
 
+    // POST /defects/extend?ref=…: HIL repair-interval extension (Cat B/C, one time)
+    if (req.method === "POST" && url.pathname === "/defects/extend") {
+      const r = await extendHil(env.TDZ_KV, url.searchParams.get("ref") ?? "");
+      if ("error" in r) return json({ error: r.error }, 400);
+      await postDefectEvents(env, [{ kind: "defect", registration: r.defect.registration, reason: `**HIL ${r.defect.hil?.no} extended** (${r.defect.log} ${r.defect.seq}) · ${r.defect.title}\nNew due ${hilDue(r.defect)?.slice(0, 10)} (Cat ${r.defect.cat}, maximum repair interval, one time)` }]);
+      return json({ extended: r.defect.ref, due: hilDue(r.defect) });
+    }
+
     // POST /defects/import: real-world defect data (CSV) → fault model for the generator
     if (req.method === "POST" && url.pathname === "/defects/import") {
       let csv = "";
@@ -537,11 +598,13 @@ export default {
       const client = api(env);
       const [list, idx, modelRaw, st] = await Promise.all([trackedAircraft(env, client, false), openIndex(env.TDZ_KV), env.TDZ_KV.get("defects:model"), aogState(env.TDZ_KV)]);
       const ids = [...new Set(Object.values(idx).map((v) => v.aircraftId))];
-      const open = (await Promise.all(ids.map((id) => loadDefects(env.TDZ_KV, id)))).flat().filter((d) => d.status !== "rectified");
+      const lists = (await Promise.all(ids.map((id) => loadDefects(env.TDZ_KV, id)))).flat();
+      const open = lists.filter((d) => d.status !== "closed");
+      const extended = lists.filter((d) => d.hil?.extended);
       const model = modelRaw ? (JSON.parse(modelRaw) as DefectModel) : null;
-      if (url.searchParams.get("format") === "json") return json({ open, model });
+      if (url.searchParams.get("format") === "json") return json({ open, extended, model });
       return new Response(
-        renderDefectsPage({ open, model, faults: FAULTS, live: !isAogDryRun(env), lastPoll: st.lastPoll, gen: env.DEFECT_GEN === "on", rate: Number(env.DEFECT_RATE ?? "0.02"), msg: url.searchParams.get("msg"), fleetTypes: [...new Set(list.map((a) => a.fleetCode ?? ""))].filter(Boolean).sort() }),
+        renderDefectsPage({ open, extended, model, faults: FAULTS, live: !isAogDryRun(env), lastPoll: st.lastPoll, gen: env.DEFECT_GEN === "on", rate: Number(env.DEFECT_RATE ?? "0.02"), msg: url.searchParams.get("msg"), fleetTypes: [...new Set(list.map((a) => a.fleetCode ?? ""))].filter(Boolean).sort() }),
         { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
       );
     }
@@ -580,11 +643,7 @@ export default {
               if (!fault) return reply("Pick a fault from the list (start typing, e.g. *APU*, *light*, *lavatory*).");
               const who = user?.global_name || user?.username || "Discord user";
               const d = await raiseDefect(env, client, ac, fault, { description: opt("details"), flight: opt("flight").toUpperCase() || null, reportedBy: { name: who, discordId: user?.id ?? null, via: "discord" } });
-              await reply(
-                `📝 **${d.ref}** recorded: ATA ${String(d.ata).padStart(2, "0")} · ${d.title}\n` +
-                  (d.cat === "NOGO" ? `⛔ **NO-GO**: ${ac.registration} is AOG until rectified (<t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>).` : `Deferred **MEL ${d.code} Cat ${d.cat}**, rectify by ${d.deadline?.slice(0, 10)}. Repair planned <t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>.${d.ops ? `\n(O) ${d.ops}` : ""}`) +
-                  `\nhttps://vamsys-tdz.koeifreak.workers.dev/afl/${ac.registration}`,
-              );
+              await reply(`📝 Entered in **${ac.registration}** ${slipSummary(d)}${d.cat === "NOGO" ? `\nRectification <t:${Math.floor(Date.parse(d.repairDue) / 1000)}:R>.` : ""}\nhttps://vamsys-tdz.koeifreak.workers.dev/afl/${ac.registration}`);
             } catch (e) {
               console.log(JSON.stringify({ defectCommandError: String(e) }));
               await reply("Could not record the defect, please try again.").catch(() => {});

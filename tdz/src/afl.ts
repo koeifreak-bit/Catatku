@@ -8,8 +8,8 @@ import type { AircraftState, MxConfig, MxPeriod } from "./maintenance";
 import type { Result } from "./process";
 import type { PirepSummary } from "./vamsys";
 import { matchAutoAog } from "./auto-aog";
-import type { Defect as TechLogItem, Fault } from "./defects";
-import { catTag, RECTIFY_SCRIPT, statusTag } from "./defects-page";
+import { etopsStatus, type Defect as TechLogItem, type Fault } from "./defects";
+import { ACTION_SCRIPT, HIL_HEAD, hilRows, RECORD_CSS, SLIP_HEAD, slipRows } from "./defects-page";
 import { STATUS_LABEL, STATUS_TONE, type Row } from "./status-page";
 import { esc, hhmm, layout, tag, utc, utcDate, type Tone } from "./ui";
 
@@ -177,7 +177,8 @@ export function renderAfl(input: AflInput): string {
   const ac = input.aircraft;
   const row = input.row;
   const items = input.defects ?? [];
-  const openItems = items.filter((d) => d.status !== "rectified");
+  const openItems = items.filter((d) => d.status !== "closed");
+  const etops = etopsStatus(ac.fleetCode, openItems);
   const open = [...defects.filter((d) => d.open), ...openItems];
   const lastSector = sectors.find((s) => !SKIP.has(s.status));
   const fleet = ac.fleetCode ? `${ac.fleetCode} · ${ac.fleetName ?? ""}` : `Fleet ${ac.fleetId}`;
@@ -203,6 +204,11 @@ export function renderAfl(input: AflInput): string {
   const statusTone = (s: string): Tone => (s === "accepted" ? "ok" : SKIP.has(s) ? "crit" : s === "pending" || s === "awaiting_review" ? "warn" : "mute");
   const pirepLink = (id: number) => `<a class="mono" href="https://vamsys.io/orwell/flight-centre/pireps/${id}/review" target="_blank" rel="noopener">${id}</a>`;
 
+  // Journey log: write-ups made on a sector (same flight, within a day of it), otherwise NIL.
+  const logRefs = (s: Sector) => {
+    const hit = items.filter((d) => d.flight && d.flight === s.flight && Math.abs(Date.parse(d.reportedAt) - Date.parse(s.date || d.reportedAt)) < 86_400_000);
+    return hit.length ? hit.map((d) => `${d.log} ${esc(d.seq)}`).join(", ") : '<span class="dim">NIL</span>';
+  };
   const sectorRows = sectors
     .map(
       (s) => `<tr${SKIP.has(s.status) ? ' class="void"' : ""}>
@@ -213,7 +219,7 @@ export function renderAfl(input: AflInput): string {
 <td class="n mono">${s.fuelKg == null ? "—" : Math.round(s.fuelKg).toLocaleString("en-US")}</td>
 <td class="n mono ${vsTone(s.rate, s.g)}">${vs(s.rate)}</td><td class="n mono ${vsTone(s.rate, s.g)}">${s.g == null ? "—" : s.g.toFixed(2)}</td>
 <td>${s.tdz ? tag(s.tdz, s.tdzTone ?? "mute") : '<span class="dim">—</span>'}</td>
-<td>${esc(s.pilot)}</td><td>${tag(titleCase(s.status), statusTone(s.status))}</td><td>${pirepLink(s.pirepId)}</td></tr>`,
+<td>${esc(s.pilot)}</td><td class="mono">${logRefs(s)}</td><td>${tag(titleCase(s.status), statusTone(s.status))}</td><td>${pirepLink(s.pirepId)}</td></tr>`,
     )
     .join("");
 
@@ -221,15 +227,6 @@ export function renderAfl(input: AflInput): string {
     .map(
       (d) => `<tr><td class="mono">${esc(d.ref)}</td><td class="mono">${esc(utcDate(d.date))}</td><td class="mono">${esc(d.flight)}</td>
 <td>${esc(d.category)}</td><td>${esc(d.description)}</td><td>${esc(d.action)}</td><td>${d.open ? tag("Open", "crit") : tag("Closed", "ok")}</td></tr>`,
-    )
-    .join("");
-
-  const pilotRows = items
-    .map(
-      (d) => `<tr><td class="mono">${esc(d.ref)}</td><td class="mono">${esc(utcDate(d.reportedAt))}</td><td class="mono">${esc(d.flight ?? "—")}</td>
-<td>ATA ${String(d.ata).padStart(2, "0")} ${catTag(d)}</td><td>${esc(d.title)}${d.description ? `: ${esc(d.description)}` : ""}<div class="dim">Reported by ${esc(d.reportedBy.name)}</div></td>
-<td>${d.status === "rectified" ? `${esc(d.action ?? "")}<div class="dim">${esc(d.crs ?? "")} · ${esc(utc(d.rectifiedAt))} UTC</div>` : d.cat === "NOGO" ? "Aircraft AOG, repair in progress." : `Deferred MEL ${esc(d.code)} Cat ${d.cat}.`}</td>
-<td>${statusTag(d)}</td></tr>`,
     )
     .join("");
 
@@ -244,7 +241,7 @@ export function renderAfl(input: AflInput): string {
 .void td{color:var(--mute);text-decoration:line-through;text-decoration-color:var(--line)}.void td .tag{text-decoration:none}
 td.warn{color:var(--warn);font-weight:600}td.crit{color:var(--crit);font-weight:600}
 .cert{display:flex;gap:14px;align-items:center;padding:12px 14px;border-left:4px solid var(--${STATUS_TONE[row.status]})}
-.cert .big{font-size:15px;font-weight:600}</style>
+.cert .big{font-size:15px;font-weight:600}${RECORD_CSS}</style>
 <div class="crumbs"><a href="/aog">Fleet status</a> / <span class="mono">${esc(ac.registration)}</span> / e-AFL</div>
 <div class="head"><div><h1><span class="mono">${esc(ac.registration)}</span> <span class="dim" style="font-weight:400">· Aircraft Flight &amp; Technical Log</span></h1>
 <div class="sub">${esc(fleet)} · vAMSYS aircraft ${ac.id} · ICAO 24-bit ${ac.hex ? `<span class="mono">${esc(ac.hex.toUpperCase())}</span>` : "not set"}</div></div>
@@ -252,7 +249,7 @@ td.warn{color:var(--warn);font-weight:600}td.crit{color:var(--crit);font-weight:
 
 <section class="panel"><div class="cert"><div>${tag(STATUS_LABEL[row.status], STATUS_TONE[row.status])}</div>
 <div><div class="big">${row.status === "Available" ? "Released to service" : "Not released to service"}</div>
-<div class="dim">${esc(row.detail || (open.length ? `${open.length} open technical log item(s)` : "No open technical log items"))}${row.until ? ` · expected release ${esc(utc(row.until))} UTC` : ""}</div></div></div></section>
+<div class="dim">${esc(row.detail || (open.length ? `${open.length} open technical log item(s)` : "No open technical log items"))}${row.until ? ` · expected release ${esc(utc(row.until))} UTC` : ""}</div></div>${etops ? `<div style="margin-left:auto;text-align:right"><div class="k" style="font-size:11px;color:var(--mute)">ETOPS STATUS</div><div class="mono big">${etops === "NE" ? "NE · DOWNGRADED" : `${etops} MIN`}</div></div>` : ""}</div></section>
 
 <div class="strip">
 <div><div class="k">Sectors (shown)</div><div class="v">${totals.sectors}</div></div>
@@ -267,31 +264,39 @@ td.warn{color:var(--warn);font-weight:600}td.crit{color:var(--crit);font-weight:
 <div class="kv">${checks}</div></section>
 
 ${input.msg ? `<div class="panel" style="padding:10px 14px;background:var(--info-bg);color:var(--info)">${esc(input.msg)}</div>` : ""}
-<section class="panel"><div class="ph"><h2>Deferred items &amp; open defects</h2><span class="meta">${openItems.length} open · crews: review before flight</span></div>
-${openItems.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Ref</th><th>ATA</th><th>Defect</th><th>Category</th><th>Status</th><th>Operational procedure (O)</th><th>MEL deadline</th><th>Repair due</th><th></th></tr></thead><tbody>${openItems.map((d) => `<tr><td class="mono">${esc(d.ref)}</td><td class="mono">${String(d.ata).padStart(2, "0")}</td><td>${esc(d.title)}${d.description ? `<div class="dim">${esc(d.description)}</div>` : ""}</td><td>${catTag(d)}</td><td>${statusTag(d)}</td><td>${esc(d.ops ?? "—")}</td><td class="mono">${d.deadline ? esc(utc(d.deadline)) : "—"}</td><td class="mono">${esc(utc(d.repairDue))}</td><td><button class="btn" data-rectify="${esc(d.ref)}">Rectify</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No deferred items or open defects.</div>`}
+<section class="panel"><div class="ph"><h2>Hold Item List</h2><span class="meta">${openItems.filter((d) => d.status === "hil").length} open · crews review before flight</span></div>
+${items.some((d) => d.hil) ? `<div class="scroll"><table class="grid">${HIL_HEAD()}<tbody>${hilRows(items)}</tbody></table></div>` : `<div class="empty">No Hold Items.</div>`}
 </section>
 
-<section class="panel" id="report"><div class="ph"><h2>Report a defect</h2><span class="meta">Also on Discord: <span class="mono">/defect</span></span></div>
+<section class="panel"><div class="ph"><h2>Aircraft Maintenance Log (AML)</h2><span class="meta">One squawk per slip · ${ac.registration.replace(/^PK-/, "")}${etops ? ` · ETOPS status ${etops}` : ""}</span></div>
+${items.some((d) => d.log === "AML") ? `<div class="scroll"><table class="grid">${SLIP_HEAD}<tbody>${slipRows(items, "AML")}</tbody></table></div>` : `<div class="empty">NIL. No technical write-ups.</div>`}
+</section>
+
+<section class="panel"><div class="ph"><h2>Cabin Maintenance Log (CML)</h2><span class="meta">Passenger service, lavatories, galley, IFE</span></div>
+${items.some((d) => d.log === "CML") ? `<div class="scroll"><table class="grid">${SLIP_HEAD}<tbody>${slipRows(items, "CML")}</tbody></table></div>` : `<div class="empty">NIL. No cabin write-ups.</div>`}
+</section>
+
+<section class="panel" id="report"><div class="ph"><h2>Write-up (pilot report)</h2><span class="meta">Also on Discord: <span class="mono">/defect</span></span></div>
 <form method="post" action="/afl/${encodeURIComponent(ac.registration)}/defect" class="tools" style="border-bottom:0;align-items:flex-end">
 <label>Pilot ID<br><input name="pilot" required placeholder="IJV0123" size="10" autocomplete="username"></label>
 <label>Flight<br><input name="flight" placeholder="GIA102" size="8"></label>
-<label>Fault<br><select name="fault" required><option value="">Select…</option>${(input.faults ?? []).map((f) => `<option value="${esc(f.code)}">ATA ${String(f.ata).padStart(2, "0")} · ${esc(f.title)} (${f.cat === "NOGO" ? "NO-GO" : `MEL ${f.cat}`})</option>`).join("")}</select></label>
-<label style="flex:1;min-width:220px">Details<br><input name="details" maxlength="300" placeholder="What you observed" style="width:100%"></label>
-<button class="btn pri">Submit to tech log</button></form>
-<div class="note" style="padding-top:0">NO-GO faults ground the aircraft until the repair is complete. GO faults are deferred under the MEL and shown to dispatch in vAMSYS.</div>
+<label>Fault<br><select name="fault" required><option value="">Select…</option>${(input.faults ?? []).map((f) => `<option value="${esc(f.code)}">${f.log} · ATA ${String(f.ata).padStart(2, "0")} · ${esc(f.title)} (${f.cat === "NOGO" ? "NO-GO" : f.cat === "NAI" ? "NAI" : `MEL ${f.cat}`})</option>`).join("")}</select></label>
+<label style="flex:1;min-width:220px">Complaint<br><input name="details" maxlength="300" placeholder="E.G. APU FAILED TO START ON GROUND, APU FAULT LIGHT ON" style="width:100%;text-transform:uppercase"></label>
+<button class="btn pri">Enter in log</button></form>
+<div class="note" style="padding-top:0">Technical items go to the AML, cabin items to the CML. MEL items are transferred to the Hold Item List and shown to dispatch in vAMSYS; NO-GO items ground the aircraft until rectified.</div>
 </section>
 
-<section class="panel"><div class="ph"><h2>Technical log</h2><span class="meta">Pilot write-ups and entries generated from PIREP data</span></div>
-${defects.length || items.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Ref</th><th>Date</th><th>Flight</th><th>Category</th><th>Defect / report</th><th>Action taken</th><th>Status</th></tr></thead><tbody>${pilotRows}${defectRows}</tbody></table></div>` : `<div class="empty">No technical log entries for the sectors shown.</div>`}
+<section class="panel"><div class="ph"><h2>Abnormal occurrences</h2><span class="meta">Hard / overweight landings, strikes and other reports generated from PIREP data</span></div>
+${defects.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Ref</th><th>Date</th><th>Flight</th><th>Category</th><th>Defect / report</th><th>Action taken</th><th>Status</th></tr></thead><tbody>${defectRows}</tbody></table></div>` : `<div class="empty">No technical log entries for the sectors shown.</div>`}
 </section>
 
 <section class="panel"><div class="ph"><h2>Sector record</h2><span class="meta">Last ${sectors.length} PIREPs · times UTC</span></div>
-${sectors.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Date</th><th>Flight</th><th>From</th><th>To</th><th>Off blk</th><th>On blk</th><th class="n">Block</th><th class="n">Flight</th><th class="n">Fuel kg</th><th class="n">V/S fpm</th><th class="n">G</th><th>TDZ</th><th>Pilot</th><th>PIREP</th><th>ID</th></tr></thead><tbody>${sectorRows}</tbody></table></div>` : `<div class="empty">No PIREPs filed on this aircraft yet.</div>`}
+${sectors.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Date</th><th>Flight</th><th>From</th><th>To</th><th>Off blk</th><th>On blk</th><th class="n">Block</th><th class="n">Flight</th><th class="n">Fuel kg</th><th class="n">V/S fpm</th><th class="n">G</th><th>TDZ</th><th>Pilot</th><th>Log</th><th>PIREP</th><th>ID</th></tr></thead><tbody>${sectorRows}</tbody></table></div>` : `<div class="empty">No PIREPs filed on this aircraft yet.</div>`}
 </section>
 
 <section class="panel"><div class="ph"><h2>Maintenance &amp; AOG history</h2></div>
 ${history.length ? `<div class="scroll"><table class="grid"><thead><tr><th>From (UTC)</th><th>Until (UTC)</th><th>Event</th><th>Detail</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : `<div class="empty">No maintenance or AOG events recorded.</div>`}
 </section>`;
 
-  return layout({ title: `${ac.registration} · e-AFL`, active: "afl", live: input.live, lastPoll: input.lastPoll, body, script: RECTIFY_SCRIPT });
+  return layout({ title: `${ac.registration} · e-AFL`, active: "afl", live: input.live, lastPoll: input.lastPoll, body, script: ACTION_SCRIPT });
 }
