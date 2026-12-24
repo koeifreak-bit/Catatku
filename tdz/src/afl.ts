@@ -10,6 +10,7 @@ import type { PirepSummary } from "./vamsys";
 import { matchAutoAog } from "./auto-aog";
 import { etopsStatus, type Defect as TechLogItem, type Fault } from "./defects";
 import { ATA, fmtAta } from "./ata";
+import { BBN_CSS, bbnPages, operatorFor, renderBbnPage } from "./afml-bbn";
 import { ACTION_SCRIPT, HIL_HEAD, hilRows, RECORD_CSS, SLIP_HEAD, slipRows } from "./defects-page";
 import { STATUS_LABEL, STATUS_TONE, type Row } from "./status-page";
 import { esc, hhmm, layout, tag, utc, utcDate, type Tone } from "./ui";
@@ -33,6 +34,8 @@ export interface AflInput {
   defects?: TechLogItem[];
   faults?: Fault[];
   msg?: string | null;
+  /** TM-001 page to show (PIREP id); default the latest. */
+  page?: number | null;
 }
 
 export interface Sector {
@@ -52,6 +55,13 @@ export interface Sector {
   tdzTone?: Tone;
   pilot: string;
   status: string;
+  takeoff?: string | null;
+  landing?: string | null;
+  fromIata?: string;
+  toIata?: string;
+  /** From the Worker's fuel check (ACARS takeoff / landing fuel). */
+  fuelTakeoffKg?: number | null;
+  fuelLandingKg?: number | null;
 }
 
 export interface Defect {
@@ -107,6 +117,12 @@ export function buildAfl(input: AflInput) {
       tdzTone: r?.score ? (r.score.points > 0 ? "ok" : r.score.points < 0 ? "crit" : "mute") : undefined,
       pilot,
       status: p.status,
+      takeoff: p.departure_time,
+      landing: p.landing_time,
+      fromIata: p.departure_airport_id != null ? input.airports[`i:${p.departure_airport_id}`] || undefined : undefined,
+      toIata: p.arrival_airport_id != null ? input.airports[`i:${p.arrival_airport_id}`] || undefined : undefined,
+      fuelTakeoffKg: r?.fuel?.takeoffKg ?? null,
+      fuelLandingKg: r?.fuel?.landingKg ?? null,
     });
 
     // Rejected PIREPs: aircraft events don't count (as in maintenance), but crew/ops reports still appear.
@@ -200,6 +216,10 @@ export function renderAfl(input: AflInput): string {
   const items = input.defects ?? [];
   const openItems = items.filter((d) => d.status !== "closed");
   const etops = etopsStatus(ac.fleetCode, openItems);
+  const op = operatorFor(ac.fleetId);
+  const tmPages = op?.form === "TM-001" ? bbnPages(ac, op, sectors.filter((x) => !SKIP.has(x.status)).map((x) => ({ ...x, from: x.fromIata || x.from, to: x.toIata || x.to })), items) : [];
+  const tmPage = tmPages.find((x) => x.sector.pirepId === input.page) ?? tmPages[0];
+  const dil = op?.form === "TM-001";
   const open = [...defects.filter((d) => d.open), ...openItems];
   const lastSector = sectors.find((s) => !SKIP.has(s.status));
   const fleet = ac.fleetCode ? `${ac.fleetCode} · ${ac.fleetName ?? ""}` : `Fleet ${ac.fleetId}`;
@@ -285,11 +305,21 @@ td.warn{color:var(--warn);font-weight:600}td.crit{color:var(--crit);font-weight:
 <div class="kv">${checks}</div></section>
 
 ${input.msg ? `<div class="panel" style="padding:10px 14px;background:var(--info-bg);color:var(--info)">${esc(input.msg)}</div>` : ""}
-<section class="panel"><div class="ph"><h2>Hold Item List</h2><span class="meta">${openItems.filter((d) => d.status === "hil").length} open · crews review before flight</span></div>
+${
+  tmPage && op
+    ? `<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&display=swap" rel="stylesheet"><style>${BBN_CSS}</style>
+<section class="panel" id="afml"><div class="ph"><h2>Aircraft Flight &amp; Maintenance Log (${esc(op.formRef.replace(/ Rev.*/, ""))})</h2><span class="meta">${esc(op.name)}${op.operatesFor ? ` for ${esc(op.operatesFor)}` : ""} · one page per sector</span></div>
+<div style="padding:10px 14px 0"><div class="pages">${tmPages
+        .slice(0, 20)
+        .map((x) => `<a href="?page=${x.sector.pirepId}#afml" class="${x === tmPage ? "on" : ""}" title="${esc(x.sector.flight)} ${esc(x.sector.from)}-${esc(x.sector.to)}">${esc(x.pageNo)}</a>`)
+        .join("")}</div>${renderBbnPage(ac, op, tmPage)}</div></section>`
+    : ""
+}
+<section class="panel"><div class="ph"><h2>${dil ? "Deferred Items List (DIL)" : "Hold Item List"}</h2><span class="meta">${openItems.filter((d) => d.status === "hil").length} open · crews review before flight</span></div>
 ${items.some((d) => d.hil) ? `<div class="scroll"><table class="grid">${HIL_HEAD()}<tbody>${hilRows(items)}</tbody></table></div>` : `<div class="empty">No Hold Items.</div>`}
 </section>
 
-<section class="panel"><div class="ph"><h2>Aircraft Maintenance Log (AML)</h2><span class="meta">One squawk per slip · ${ac.registration.replace(/^PK-/, "")}${etops ? ` · ETOPS status ${etops}` : ""}</span></div>
+<section class="panel"><div class="ph"><h2>${dil ? "Techlog items (AFML)" : "Aircraft Maintenance Log (AML)"}</h2><span class="meta">One squawk per slip · ${ac.registration.replace(/^PK-/, "")}${etops ? ` · ETOPS status ${etops}` : ""}</span></div>
 ${items.some((d) => d.log === "AML") ? `<div class="scroll"><table class="grid">${SLIP_HEAD}<tbody>${slipRows(items, "AML")}</tbody></table></div>` : `<div class="empty">NIL. No technical write-ups.</div>`}
 </section>
 

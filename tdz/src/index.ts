@@ -10,6 +10,7 @@ import { renderDefectsPage } from "./defects-page";
 import { ATA, ataTitle } from "./ata";
 import { entryState, parseTelex, serviceabilityTelex, TELEX_NOTE, type TelexEntry } from "./telex";
 import { renderTelexPage } from "./telex-page";
+import { operatorFor } from "./afml-bbn";
 import { park, unpark } from "./aog";
 import { autoAogNote, matchAutoAog } from "./auto-aog";
 import { checkUnlimitedFuel, type FuelVerdict } from "./fuel-check";
@@ -275,7 +276,9 @@ async function raiseDefect(env: Env, client: VamsysApi, ac: TrackedAircraft, fau
       console.log(JSON.stringify({ stationLookupError: String(e) }));
     }
   }
-  const { defect, open } = await addDefect(env.TDZ_KV, fault, ac, { ...input, station });
+  // Operators with a single combined log (BBN TM-001) have no separate cabin log.
+  const f = operatorFor(ac.fleetId)?.form === "TM-001" ? { ...fault, log: "AML" as const } : fault;
+  const { defect, open } = await addDefect(env.TDZ_KV, f, ac, { ...input, station });
   if (fault.cat === "NOGO") {
     const list = await trackedAircraft(env, client, false);
     const res = await park(client, env.TDZ_KV, AOG_CONFIG, list, [ac.registration], {
@@ -609,7 +612,7 @@ export default {
         const { sectors, defects, history, totals } = buildAfl(input);
         return json({ aircraft: input.aircraft, status: input.row, totals, techLog: input.defects, generated: defects, sectors, history, maintenance: input.mx });
       }
-      return new Response(renderAfl({ ...input, msg: url.searchParams.get("msg") }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(renderAfl({ ...input, msg: url.searchParams.get("msg"), page: Number(url.searchParams.get("page")) || null }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
 
     // POST /afl/<reg>/defect: pilot write-up from the e-AFL page (form: pilot, fault, details, flight)
