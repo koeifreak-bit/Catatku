@@ -1,6 +1,6 @@
 /**
- * Shared look for the fleet pages and the e-AFL: a restrained enterprise MRO / fleet-analytics style
- * (navy application bar, light work area, dense data grids, square status tags, monospaced data).
+ * Shared look: fleet-performance style (dark navy application bar with right-aligned views, light grey work
+ * area, white cards and dense data grids, square status tags). IJV branding only.
  * No external scripts; one web font (IBM Plex) from Google Fonts, with system fallbacks.
  */
 
@@ -17,21 +17,21 @@ export type Tone = "ok" | "warn" | "crit" | "hold" | "info" | "mute";
 export const tag = (text: string, tone: Tone) => `<span class="tag t-${tone}">${esc(text)}</span>`;
 
 const CSS = `
-:root{--bar:#0b1f3a;--bar2:#132c4f;--bar-ink:#e8eef6;--bar-mute:#9fb2c8;--bg:#eef1f5;--panel:#fff;--line:#d6dde6;--line2:#e7ebf0;
---ink:#16233a;--ink2:#46556b;--mute:#6f7d91;--acc:#0b5cc4;--acc-ink:#fff;--row:#f7f9fb;
+:root{--bar:#111a2e;--bar2:#1f2a44;--bar-ink:#ffffff;--bar-mute:#b4bccb;--bg:#f2f3f5;--panel:#fff;--line:#dcdfe5;--line2:#eceef1;
+--ink:#1d2433;--ink2:#4a5263;--mute:#7a8191;--acc:#00205b;--link:#005eb8;--hot:#d8232a;--acc-ink:#fff;--row:#f7f8fa;
 --ok:#18794e;--ok-bg:#e6f4ec;--warn:#9a5b00;--warn-bg:#fdf1dc;--crit:#b42318;--crit-bg:#fdeceb;--hold:#4338ca;--hold-bg:#eceefe;--info:#0b5cc4;--info-bg:#e7f0fc;--mute-bg:#eef1f4}
-@media (prefers-color-scheme:dark){:root{--bar:#07142a;--bar2:#0d2140;--bg:#0f1722;--panel:#151f2c;--line:#2a3a4f;--line2:#223143;--ink:#dde5ef;--ink2:#aebcce;--mute:#8596ab;--acc:#4c8dff;--row:#18232f;
+@media (prefers-color-scheme:dark){:root{--bar:#0a101d;--bar2:#18223a;--bg:#10151f;--panel:#171e2b;--line:#2b3445;--line2:#222a39;--ink:#e2e6ee;--ink2:#b1b9c8;--mute:#8790a2;--acc:#7da6ff;--link:#7db3ff;--row:#1b2331;
 --ok:#4cc38a;--ok-bg:#12301f;--warn:#e9b44c;--warn-bg:#33270f;--crit:#ff7b72;--crit-bg:#3a1a17;--hold:#a5a8ff;--hold-bg:#22244a;--info:#7fb0ff;--info-bg:#152a47;--mute-bg:#1d2836}}
-*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:13px/1.45 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:13px/1.45 Roboto,"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .mono{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
-.appbar{background:var(--bar);color:var(--bar-ink);display:flex;align-items:stretch;height:48px;padding:0 16px;gap:24px;position:sticky;top:0;z-index:5;border-bottom:1px solid #00000040}
-.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.2px;white-space:nowrap}
-.brand .mk{width:22px;height:22px;border:2px solid var(--bar-ink);border-radius:2px;display:grid;place-items:center;font-size:10px;font-weight:700}
-.brand small{color:var(--bar-mute);font-weight:400;margin-left:2px}
-.nav{display:flex;align-items:stretch;gap:2px}.nav a{color:var(--bar-mute);display:flex;align-items:center;padding:0 12px;border-bottom:2px solid transparent;font-weight:500}
-.nav a:hover{color:var(--bar-ink);text-decoration:none}.nav a.on{color:var(--bar-ink);border-bottom-color:#5aa0ff}
-.appbar .right{margin-left:auto;display:flex;align-items:center;gap:14px;color:var(--bar-mute);font-size:12px;white-space:nowrap}
+.appbar{background:var(--bar);color:var(--bar-ink);display:flex;align-items:stretch;height:46px;padding:0 0 0 18px;gap:0;position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:14px;white-space:nowrap}
+.brand .mk{font:700 21px/1 Roboto,sans-serif;letter-spacing:-.5px;text-transform:lowercase}.brand .mk i{font-style:normal;color:#9fb6e8;font-weight:400}
+.brand .div{width:1px;height:22px;background:#ffffff55}.brand b{font-weight:400;font-size:14px;letter-spacing:.1px}
+.nav{display:flex;align-items:stretch;margin-left:auto}.nav a{color:#fff;display:flex;align-items:center;padding:0 16px;font-weight:500;font-size:13px;border-bottom:3px solid transparent}
+.nav a:hover{background:#ffffff12;text-decoration:none}.nav a.on{background:var(--bar2);border-bottom-color:var(--hot)}
+.appbar .right{display:flex;align-items:center;gap:16px;color:#fff;font-size:12.5px;white-space:nowrap;padding:0 16px;border-left:1px solid #ffffff26}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#3ccf8e;margin-right:6px;vertical-align:1px}.dot.off{background:#e9b44c}
 .wrap{max-width:1440px;margin:0 auto;padding:16px}
 .crumbs{color:var(--mute);font-size:12px;margin:2px 0 6px}.crumbs a{color:var(--mute)}
@@ -50,7 +50,7 @@ input,select,textarea{font:inherit;color:var(--ink);background:var(--panel);bord
 input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:-1px}
 input[type=search]{min-width:240px}
 .btn{font:inherit;font-weight:500;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:2px;padding:5px 10px;cursor:pointer;white-space:nowrap}
-.btn:hover{border-color:var(--ink2)}.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}.btn:disabled{opacity:.5;cursor:wait}
+.btn:hover{border-color:var(--ink2)}.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}.btn.hot{background:var(--hot);border-color:var(--hot);color:#fff}.btn:disabled{opacity:.5;cursor:wait}
 .grid{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .grid th{text-align:left;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--mute);background:var(--row);border-bottom:1px solid var(--line);padding:7px 10px;white-space:nowrap}
 .grid td{border-bottom:1px solid var(--line2);padding:7px 10px;vertical-align:top}
@@ -76,12 +76,12 @@ export function layout(opts: { title: string; active: "aog" | "maintenance" | "a
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(opts.title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <style>${CSS}</style></head><body>
 <header class="appbar">
-  <div class="brand"><span class="mk">IJV</span>Fleet Technical Services<small>Indonesia Journey Virtual</small></div>
-  <nav class="nav">${nav("/aog", "aog", "Fleet status")}${nav("/maintenance", "maintenance", "Maintenance")}${nav("/defects", "defects", "Tech records")}${nav("/reports/serviceability?format=html", "telex", "Serviceability")}${opts.active === "afl" ? `<a class="on">e-AFL</a>` : ""}</nav>
-  <div class="right"><span><span class="dot${opts.live ? "" : " off"}"></span>${opts.live ? "Live" : "Test mode"}</span><span class="hide-s mono">ADS-B ${esc(utc(opts.lastPoll))} UTC</span></div>
+  <div class="brand"><span class="mk">ijv<i>.tech</i></span><span class="div"></span><b>Fleet Performance</b></div>
+  <nav class="nav">${nav("/aog", "aog", "Fleet View")}${nav("/maintenance", "maintenance", "Maintenance")}${nav("/defects", "defects", "Tech Records")}${nav("/reports/serviceability?format=html", "telex", "Serviceability")}${opts.active === "afl" ? `<a class="on">e-AFL</a>` : ""}</nav>
+  <div class="right"><span><span class="dot${opts.live ? "" : " off"}"></span>${opts.live ? "Live" : "Test mode"}</span><span class="hide-s">${esc(new Date().toUTCString().slice(5, 22))} UTC</span></div>
 </header>
 <main class="wrap">${opts.body}
 <div class="foot">Real-world movement data © adsb.lol contributors (ODbL). PIREP data: vAMSYS. All times UTC.</div></main>

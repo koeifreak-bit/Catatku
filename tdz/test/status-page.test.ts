@@ -29,3 +29,18 @@ it("lists every aircraft with its status, problems first", () => {
   const mxHtml = renderPage("t", rows, { live: true, lastPoll: null, aogDays: 3 }, "maintenance");
   expect(mxHtml).toContain('data-act="release" data-id="3"');
 });
+
+it("Fleet View cards: dispatch status, priority, messages, last/live sector", async () => {
+  const { boardItems } = await import("../src/status-page");
+  const st = emptyState();
+  const rows = buildRows(aircraft, new Map(), st, MX_CONFIG, AOG_CONFIG, now);
+  const hil = { ref: "GFF-AML-0100", log: "AML", seq: "00", aircraftId: 1, fleetId: 19438, registration: "PK-GFF", code: "49-01", ata: 49, fic: "4910", subject: "AIRBORNE AUXILIARY POWER", title: "APU inoperative", complaint: "APU INOP", cat: "C", status: "hil", reportedAt: "2026-11-12T00:00:00Z", reportedBy: { name: "x", via: "web" }, repairDue: "2026-11-14T00:00:00Z", hil: { no: 1, issued: "2026-11-12T00:00:00Z", due: "2026-11-22T23:59:00Z" } } as const;
+  const nogo = { ...hil, ref: "GFG-AML-0100", aircraftId: 2, registration: "PK-GFG", code: "32-01", ata: 32, title: "Brake wear limit reached", cat: "NOGO", status: "open", hil: undefined } as const;
+  const items = boardItems(rows, new Map([[1, [hil as never]], [2, [nogo as never]]]), { "3": { cs: "CTV101", dep: "CGK", arr: "DPS", off: "2026-11-12T01:00:00Z", on: "2026-11-12T03:00:00Z" } }, new Map([["PK-GFF", { cs: "GIA402", dep: "CGK", arr: "DPS", phase: 5 }]]), now);
+  expect(items.map((i) => [i.reg, i.dispatch, i.prio])).toEqual([["PK-GFG", "NOGO", "H"], ["PK-GFF", "GOIF", "M"], ["PK-GLV", null, "N"]]);
+  expect(items[0]!.msgs[0]).toBe("32 - BRAKE WEAR LIMIT REACHED");
+  expect(items[1]!.msgs[0]).toBe("49 - APU INOPERATIVE (MEL C)");
+  expect(items[1]!.live).toMatchObject({ cs: "GIA402", phase: 5 });
+  expect(items[2]!.last).toMatchObject({ cs: "CTV101" });
+  expect(items.find((i) => i.reg === "PK-GLV")!.airline).toBe("CTV");
+});

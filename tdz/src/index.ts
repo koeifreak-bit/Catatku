@@ -3,7 +3,7 @@ import { processPirep, runCycle, type Result } from "./process";
 import { VamsysApi } from "./vamsys";
 import { inMaintenance, loadState, onPirep, releaseDue, type MxEvent } from "./maintenance";
 import { AOG_CONFIG, MX_CONFIG } from "./maintenance-config";
-import { buildRows, renderPage } from "./status-page";
+import { boardItems, buildRows, renderPage, type LiveLite, type SectorLite } from "./status-page";
 import { renderAfl, buildAfl } from "./afl";
 import { addDefect, buildModel, closeDefects, extendHil, faultByCode, FAULTS, hilDue, otherFault, loadDefects, openIndex, overdue, pickFault, remarksLine, type Defect, type DefectModel, type Fault } from "./defects";
 import { renderDefectsPage } from "./defects-page";
@@ -199,6 +199,18 @@ async function aflInput(env: Env, reg: string) {
   let refreshed = false;
   const airports = await airportMap(env, client, true, () => (refreshed = true));
   const pilots = await pilotMap(env, client, !refreshed);
+  // Keep the Fleet View's "last sector" fresh for this aircraft.
+  const newest = pireps.find((p) => !["rejected", "invalidated", "invalid"].includes(p.status));
+  if (newest) {
+    const lastAll = JSON.parse((await env.TDZ_KV.get("fleet:last")) ?? "{}") as Record<string, SectorLite>;
+    const code = (id?: number | null) => (id == null ? "" : airports[`i:${id}`] || airports[String(id)] || "");
+    const v: SectorLite = { cs: newest.callsign ?? newest.flight_number ?? "", dep: code(newest.departure_airport_id), arr: code(newest.arrival_airport_id), off: newest.off_blocks_time ?? null, on: newest.on_blocks_time ?? null };
+    const cur = lastAll[String(ac.id)];
+    if (!cur || (cur.on ?? "") < (v.on ?? "") || (cur.on === v.on && cur.cs !== v.cs)) {
+      lastAll[String(ac.id)] = v;
+      await env.TDZ_KV.put("fleet:last", JSON.stringify(lastAll));
+    }
+  }
   const results = new Map<number, Result>();
   await Promise.all(
     pireps.map(async (p) => {
@@ -408,6 +420,23 @@ async function applyTelexPlan(env: Env, client: VamsysApi, max: number, notify =
   return events;
 }
 
+/** Card data for the Fleet View: open tech-log items, last sector per aircraft, live flights. */
+async function boardData(env: Env, rows: Parameters<typeof boardItems>[0]) {
+  const [idx, lastRaw] = await Promise.all([openIndex(env.TDZ_KV), env.TDZ_KV.get("fleet:last")]);
+  const ids = [...new Set(Object.values(idx).map((v) => v.aircraftId))];
+  const defects = new Map(await Promise.all(ids.map(async (id) => [id, await loadDefects(env.TDZ_KV, id)] as const)));
+  const live = new Map<string, LiveLite>();
+  try {
+    for (const f of await api(env).getFlightMap()) {
+      const reg = f.aircraft?.registration?.toUpperCase();
+      if (reg) live.set(reg, { cs: f.booking?.callsign ?? "", dep: f.departureAirport?.iata || f.departureAirport?.icao || "", arr: f.arrivalAirport?.iata || f.arrivalAirport?.icao || "", phase: f.phase });
+    }
+  } catch (e) {
+    console.log(JSON.stringify({ flightMapError: String(e) }));
+  }
+  return boardItems(rows, defects, JSON.parse(lastRaw ?? "{}") as Record<string, SectorLite>, live);
+}
+
 /** One full cycle: TDZ scoring + maintenance (count new PIREPs, start/release checks). */
 async function cycle(env: Env, forceAog = false) {
   const client = api(env);
@@ -418,7 +447,13 @@ async function cycle(env: Env, forceAog = false) {
   const incidentAog: AogEvent[] = [];
   const vvipPosts: VvipPost[] = [];
   const aircraftReg = new Map((await trackedAircraft(env, client, false).catch(() => [])).map((a) => [a.id, a.registration]));
+  const lastSectors: Record<string, SectorLite> = {};
   const results = await runCycle(client, env.TDZ_KV, DEFAULT_CONFIG, { dryRun: isDryRun(env) }, 4, 1000, async (p, r) => {
+    if (p.aircraft_id && !SKIP_AUTO_AOG.has(p.status)) {
+      const map = await airportMap(env, client, false);
+      const code = (id?: number | null) => (id == null ? "" : map[`i:${id}`] || map[String(id)] || "");
+      lastSectors[String(p.aircraft_id)] = { cs: p.callsign ?? p.flight_number ?? "", dep: code(p.departure_airport_id), arr: code(p.arrival_airport_id), off: p.off_blocks_time ?? null, on: p.on_blocks_time ?? null };
+    }
     // PIREP detail (pilot + scores) is normally already loaded by the TDZ step; fetch it only if not.
     let pilot = r.pilot;
     let scores = r.scores;
@@ -511,6 +546,11 @@ async function cycle(env: Env, forceAog = false) {
     console.log(JSON.stringify({ mxReleaseError: String(e) }));
   }
   await remember(env, results);
+  if (Object.keys(lastSectors).length) {
+    const prev = JSON.parse((await env.TDZ_KV.get("fleet:last")) ?? "{}") as Record<string, SectorLite>;
+    for (const [k, v] of Object.entries(lastSectors)) if (!prev[k] || (v.on ?? "") >= (prev[k]!.on ?? "")) prev[k] = v;
+    await env.TDZ_KV.put("fleet:last", JSON.stringify(prev));
+  }
   await rememberMx(env, mxEvents);
   // ADS-B check every 15 minutes (cron runs every 5).
   let aogEvents: AogEvent[] = [];
@@ -595,9 +635,9 @@ export default {
         return json({ live: focus === "aog" ? !isAogDryRun(env) : !isMxDryRun(env), lastPoll: st.lastPoll, aircraft: rows });
       }
       const html = renderPage(
-        focus === "aog" ? "IJV fleet: AOG (real-world aircraft movement)" : "IJV fleet: maintenance status",
+        focus === "aog" ? "IJV Fleet View" : "IJV Fleet View: operability",
         rows,
-        { live: focus === "aog" ? !isAogDryRun(env) : !isMxDryRun(env), lastPoll: st.lastPoll, aogDays: AOG_CONFIG.aogAfterDays },
+        { live: focus === "aog" ? !isAogDryRun(env) : !isMxDryRun(env), lastPoll: st.lastPoll, aogDays: AOG_CONFIG.aogAfterDays, board: await boardData(env, rows), updated: new Date().toISOString() },
         focus,
       );
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -733,6 +773,17 @@ export default {
         renderDefectsPage({ open, extended, model, faults: FAULTS, live: !isAogDryRun(env), lastPoll: st.lastPoll, gen: env.DEFECT_GEN === "on", rate: Number(env.DEFECT_RATE ?? "0.02"), msg: url.searchParams.get("msg"), fleetTypes: [...new Set(list.map((a) => a.fleetCode ?? ""))].filter(Boolean).sort() }),
         { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
       );
+    }
+
+    // GET /api/aircraft/<reg>: records for the Fleet View detail panel (KV only)
+    const apiAc = req.method === "GET" && url.pathname.match(/^\/api\/aircraft\/([^/]+)$/);
+    if (apiAc) {
+      const ac = findAircraft(await trackedAircraft(env, api(env), false), decodeURIComponent(apiAc[1]!));
+      if (!ac) return json({ error: "not found" }, 404);
+      const [mx, defects, logRaw] = await Promise.all([loadState(env.TDZ_KV, ac.id), loadDefects(env.TDZ_KV, ac.id), env.TDZ_KV.get("aog:log")]);
+      const checks = MX_CONFIG.checks.map((c) => ({ name: c.name, everyHours: c.everyHours, everyCycles: c.everyCycles, ...(mx?.since[c.name] ?? { hours: 0, cycles: 0 }) }));
+      const aogLog = (JSON.parse(logRaw ?? "[]") as AogEvent[]).filter((e) => e.aircraftId === ac.id).slice(0, 30);
+      return json({ aircraft: ac, mx: mx ?? null, checks, defects, aogLog });
     }
 
     // POST /discord/interactions: Discord slash commands (signed by Discord; no admin token)
